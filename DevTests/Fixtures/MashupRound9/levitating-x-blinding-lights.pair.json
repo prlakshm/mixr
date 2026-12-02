@@ -1,0 +1,456 @@
+{
+ "schema": 1,
+ "name": "levitating-x-blinding-lights",
+ "songs": [
+  "levitating",
+  "blinding-lights"
+ ],
+ "pinnedInPython": true,
+ "round9": {
+  "style": "layer",
+  "plan": [
+   [
+    5,
+    [
+     6,
+     7
+    ]
+   ],
+   [
+    8,
+    [
+     4
+    ]
+   ],
+   [
+    10,
+    [
+     3
+    ]
+   ],
+   [
+    12,
+    [
+     9
+    ]
+   ]
+  ],
+  "semis": 0,
+  "lead_semis": -1,
+  "lead": "Levitating",
+  "guest": "Blinding Lights",
+  "bpm": 94,
+  "bar": 2.5531914893617023,
+  "rates": [
+   0.913,
+   1.099
+  ],
+  "guest_share": 0.357,
+  "sections": [
+   {
+    "label": "verse",
+    "start": 10,
+    "bars": 4
+   },
+   {
+    "label": "verse",
+    "start": 14,
+    "bars": 4
+   },
+   {
+    "label": "pre",
+    "start": 18,
+    "bars": 4
+   },
+   {
+    "label": "chorus",
+    "start": 22,
+    "bars": 4
+   },
+   {
+    "label": "chorus",
+    "start": 26,
+    "bars": 4
+   },
+   {
+    "label": "drive",
+    "start": 30,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "drive",
+    "start": 34,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "verse2",
+    "start": 38,
+    "bars": 4
+   },
+   {
+    "label": "drive",
+    "start": 42,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "pre",
+    "start": 46,
+    "bars": 4
+   },
+   {
+    "label": "chorus",
+    "start": 50,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "chorus",
+    "start": 54,
+    "bars": 4
+   },
+   {
+    "label": "chorus",
+    "start": 58,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "chorus",
+    "start": 62,
+    "bars": 4
+   }
+  ],
+  "clashes": [
+   {
+    "lead_block": 5,
+    "guest_block": 6,
+    "blocks": 2,
+    "consonance": 0.281,
+    "sour": 0.143
+   },
+   {
+    "lead_block": 8,
+    "guest_block": 4,
+    "blocks": 1,
+    "consonance": 0.332,
+    "sour": 0.178
+   },
+   {
+    "lead_block": 10,
+    "guest_block": 3,
+    "blocks": 1,
+    "consonance": 0.278,
+    "sour": 0.2
+   },
+   {
+    "lead_block": 12,
+    "guest_block": 9,
+    "blocks": 1,
+    "consonance": 0.285,
+    "sour": 0.078
+   }
+  ],
+  "conf": [
+   0.5,
+   1.0
+  ],
+  "grid": [
+   0.999999999999998,
+   0.9999999999999944
+  ],
+  "guest_labels": [
+   "verse",
+   "pre",
+   "chorus",
+   "chorus",
+   "chorus",
+   "break",
+   "verse2",
+   "pre",
+   "final",
+   "final",
+   "final",
+   "final",
+   "break",
+   "break",
+   "tail"
+  ],
+  "approved_layout": true,
+  "report": {
+   "turns": [
+    {
+     "block": 5,
+     "blocks": [
+      6,
+      7
+     ],
+     "t_in": 77.2,
+     "t_out": 100.78,
+     "why": [
+      "line",
+      "anchor"
+     ],
+     "lag_ms": 0,
+     "phase_ms": null,
+     "phase_conf": null,
+     "gain_db": 6.0
+    },
+    {
+     "block": 8,
+     "blocks": [
+      4
+     ],
+     "t_in": 106.39,
+     "t_out": 116.47,
+     "why": [
+      "line",
+      "line"
+     ],
+     "lag_ms": 0,
+     "phase_ms": null,
+     "phase_conf": null,
+     "gain_db": 4.1
+    },
+    {
+     "block": 10,
+     "blocks": [
+      3
+     ],
+     "t_in": 127.95,
+     "t_out": 137.41,
+     "why": [
+      "hook",
+      "line"
+     ],
+     "lag_ms": 0,
+     "phase_ms": null,
+     "phase_conf": null,
+     "gain_db": 3.2
+    },
+    {
+     "block": 12,
+     "blocks": [
+      9
+     ],
+     "t_in": 150.22,
+     "t_out": 157.14,
+     "why": [
+      "line",
+      "line"
+     ],
+     "lag_ms": 0,
+     "phase_ms": null,
+     "phase_conf": null,
+     "gain_db": 4.6
+    }
+   ],
+   "teaser_bars": 0,
+   "zero_ms": -49,
+   "lead_rel_ms": 0,
+   "lead_phase_conf": 1.22,
+   "answers": [],
+   "peak": null,
+   "end_src": [
+    131.04,
+    230.12
+   ],
+   "ending": "fade",
+   "last_word": 173.77
+  }
+ },
+ "pythonAuto": {
+  "style": "switch",
+  "plan": [
+   [
+    4,
+    [
+     0,
+     1,
+     2,
+     3
+    ]
+   ]
+  ],
+  "semis": 0,
+  "lead_semis": -1,
+  "lead": "Blinding Lights",
+  "guest": "Levitating",
+  "bpm": 94,
+  "bar": 2.5531914893617023,
+  "rates": [
+   1.099,
+   0.913
+  ],
+  "guest_share": 0.333,
+  "sections": [
+   {
+    "label": "verse",
+    "start": 10,
+    "bars": 4
+   },
+   {
+    "label": "pre",
+    "start": 14,
+    "bars": 4
+   },
+   {
+    "label": "chorus",
+    "start": 18,
+    "bars": 4
+   },
+   {
+    "label": "chorus",
+    "start": 22,
+    "bars": 4
+   },
+   {
+    "label": "chorus",
+    "start": 26,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "break",
+    "start": 30,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "verse2",
+    "start": 34,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "pre",
+    "start": 38,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "final",
+    "start": 42,
+    "bars": 4
+   },
+   {
+    "label": "final",
+    "start": 46,
+    "bars": 4
+   },
+   {
+    "label": "final",
+    "start": 50,
+    "bars": 4
+   },
+   {
+    "label": "final",
+    "start": 54,
+    "bars": 4
+   }
+  ],
+  "clashes": [
+   {
+    "lead_block": 4,
+    "guest_block": 0,
+    "blocks": 4,
+    "consonance": 0.268,
+    "sour": 0.03
+   }
+  ],
+  "conf": [
+   1.0,
+   0.5
+  ],
+  "grid": [
+   0.9999999999999944,
+   0.999999999999998
+  ],
+  "guest_labels": [
+   "verse",
+   "verse",
+   "pre",
+   "chorus",
+   "chorus",
+   "verse2",
+   "verse2",
+   "verse2",
+   "verse2",
+   "pre",
+   "chorus",
+   "chorus",
+   "chorus",
+   "chorus",
+   "verse2",
+   "verse2",
+   "verse2",
+   "verse2",
+   "pre",
+   "final",
+   "final",
+   "verse2",
+   "break",
+   "verse2"
+  ],
+  "approved_layout": false,
+  "report": {
+   "turns": [
+    {
+     "block": 4,
+     "blocks": [
+      0,
+      1,
+      2,
+      3
+     ],
+     "t_in": 65.92,
+     "t_out": 107.73,
+     "why": [
+      "line",
+      "line"
+     ],
+     "lag_ms": -18,
+     "phase_ms": -18,
+     "phase_conf": null,
+     "gain_db": -0.4
+    }
+   ],
+   "teaser_bars": 3,
+   "zero_ms": -49,
+   "lead_rel_ms": 0,
+   "lead_phase_conf": 1.28,
+   "answers": [],
+   "peak": null,
+   "end_src": [
+    186.94,
+    262.57
+   ],
+   "ending": "fade",
+   "last_word": 148.64
+  },
+  "auto": {
+   "key_fit": 0.29,
+   "key_sour": 0.011,
+   "climax_db": [
+    -0.1,
+    0.8
+   ],
+   "tempos": [
+    85.5,
+    103.0
+   ],
+   "words_per_s": [
+    1.74,
+    2.12
+   ],
+   "stretch": 0.097,
+   "switch_because": "tempo",
+   "a_turn": 2,
+   "chorus_only": false,
+   "early_layer": false,
+   "b_start": null
+  }
+ }
+}

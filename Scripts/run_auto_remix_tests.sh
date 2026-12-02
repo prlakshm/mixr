@@ -6,6 +6,7 @@
 #   Scripts/run_auto_remix_tests.sh pipeline   # plan-legality tests only
 #   Scripts/run_auto_remix_tests.sh render     # rendered-PCM quality tests only
 #   Scripts/run_auto_remix_tests.sh dj         # measured-structure DJ quality gates
+#   Scripts/run_auto_remix_tests.sh mashup     # two-song mashup planner vs round-9 Python plans
 #
 # Works on macOS (xcrun swiftc) and Linux (swiftc on PATH or $SWIFT_BIN).
 set -euo pipefail
@@ -45,15 +46,24 @@ SOURCES=(
   "$ROOT/DevTests/AutoRemixTestStubs.swift"
 )
 
+# Two-song mashup planner (round-9 port): pure Foundation, no other app sources.
+MASHUP_SOURCES=(
+  "$ROOT/Mixr/Models/MashupAnalysis.swift"
+  "$ROOT/Mixr/Models/MashupPlanner.swift"
+)
+
 run_harness() {
   local test_file="$1" out="$2"
+  shift 2
+  local sources=("${SOURCES[@]}")
+  if [[ $# -gt 0 ]]; then sources=("$@"); fi
   # Top-level statements require a single main file.
   local main="$ROOT/main.swift"
   cp "$test_file" "$main"
   trap 'rm -f "$ROOT/main.swift"' EXIT
 
   echo "Compiling $(basename "$test_file")…"
-  "${SWIFTC[@]}" -O "${SOURCES[@]}" "$main" -o "$out"
+  "${SWIFTC[@]}" -O "${sources[@]}" "$main" -o "$out"
   rm -f "$main"
 
   echo "Running…"
@@ -72,4 +82,9 @@ fi
 
 if [[ "$WHICH" == "dj" || "$WHICH" == "all" ]]; then
   run_harness "$ROOT/DevTests/AutoRemixDJQualityTests.swift" /tmp/mixr_auto_dj_tests
+fi
+
+if [[ "$WHICH" == "mashup" || "$WHICH" == "all" ]]; then
+  MIXR_MASHUP_FIXTURES="$ROOT/DevTests/Fixtures/MashupRound9" \
+    run_harness "$ROOT/DevTests/MashupPlannerParityTests.swift" /tmp/mixr_mashup_planner_tests "${MASHUP_SOURCES[@]}"
 fi

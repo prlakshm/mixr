@@ -1,0 +1,697 @@
+{
+ "schema": 1,
+ "name": "levitating-x-watermelon-sugar",
+ "songs": [
+  "levitating",
+  "watermelon-sugar---harry-styles"
+ ],
+ "pinnedInPython": true,
+ "round9": {
+  "style": "layer",
+  "plan": [
+   [
+    4,
+    [
+     4,
+     5,
+     6,
+     7
+    ]
+   ],
+   [
+    9,
+    [
+     10
+    ]
+   ],
+   [
+    11,
+    [
+     12
+    ]
+   ],
+   [
+    13,
+    [
+     15
+    ]
+   ],
+   [
+    20,
+    [
+     5
+    ]
+   ]
+  ],
+  "semis": -1,
+  "lead_semis": 0,
+  "lead": "Levitating",
+  "guest": "Watermelon Sugar - Harry Styles",
+  "bpm": 99,
+  "bar": 2.4242424242424243,
+  "rates": [
+   0.961,
+   1.037
+  ],
+  "guest_share": 0.364,
+  "sections": [
+   {
+    "label": "verse",
+    "start": 10,
+    "bars": 4
+   },
+   {
+    "label": "verse",
+    "start": 14,
+    "bars": 4
+   },
+   {
+    "label": "pre",
+    "start": 18,
+    "bars": 4
+   },
+   {
+    "label": "chorus",
+    "start": 22,
+    "bars": 4
+   },
+   {
+    "label": "chorus",
+    "start": 26,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "drive",
+    "start": 30,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "drive",
+    "start": 34,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "drive",
+    "start": 38,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "verse2",
+    "start": 42,
+    "bars": 4
+   },
+   {
+    "label": "drive",
+    "start": 46,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "chorus",
+    "start": 50,
+    "bars": 4
+   },
+   {
+    "label": "chorus",
+    "start": 54,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "chorus",
+    "start": 58,
+    "bars": 4
+   },
+   {
+    "label": "chorus",
+    "start": 62,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "verse2",
+    "start": 66,
+    "bars": 4
+   },
+   {
+    "label": "verse2",
+    "start": 70,
+    "bars": 4
+   },
+   {
+    "label": "verse2",
+    "start": 74,
+    "bars": 4
+   },
+   {
+    "label": "verse2",
+    "start": 78,
+    "bars": 4
+   },
+   {
+    "label": "pre",
+    "start": 82,
+    "bars": 4
+   },
+   {
+    "label": "final",
+    "start": 86,
+    "bars": 4
+   },
+   {
+    "label": "final",
+    "start": 90,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "verse2",
+    "start": 94,
+    "bars": 4
+   }
+  ],
+  "clashes": [
+   {
+    "lead_block": 4,
+    "guest_block": 4,
+    "blocks": 4,
+    "consonance": 0.241,
+    "sour": 0.099
+   },
+   {
+    "lead_block": 9,
+    "guest_block": 10,
+    "blocks": 1,
+    "consonance": 0.233,
+    "sour": 0.2
+   },
+   {
+    "lead_block": 11,
+    "guest_block": 12,
+    "blocks": 1,
+    "consonance": 0.233,
+    "sour": 0.038
+   },
+   {
+    "lead_block": 13,
+    "guest_block": 15,
+    "blocks": 1,
+    "consonance": 0.28,
+    "sour": 0.0
+   },
+   {
+    "lead_block": 20,
+    "guest_block": 5,
+    "blocks": 1,
+    "consonance": 0.252,
+    "sour": 0.0
+   }
+  ],
+  "conf": [
+   0.5,
+   0.5
+  ],
+  "grid": [
+   0.999999999999998,
+   0.9999999999999976
+  ],
+  "guest_labels": [
+   "verse",
+   "verse",
+   "verse",
+   "verse",
+   "pre",
+   "final",
+   "final",
+   "final",
+   "break",
+   "break",
+   "verse2",
+   "break",
+   "verse2",
+   "break",
+   "break",
+   "verse2",
+   "tail"
+  ],
+  "approved_layout": true,
+  "report": {
+   "turns": [
+    {
+     "block": 4,
+     "blocks": [
+      4,
+      5,
+      6,
+      7
+     ],
+     "t_in": 63.5,
+     "t_out": 99.66,
+     "why": [
+      "line",
+      "line"
+     ],
+     "lag_ms": 0,
+     "phase_ms": null,
+     "phase_conf": null,
+     "gain_db": -1.8
+    },
+    {
+     "block": 9,
+     "blocks": [
+      10
+     ],
+     "t_in": 111.99,
+     "t_out": 119.68,
+     "why": [
+      "line",
+      "pause"
+     ],
+     "lag_ms": 0,
+     "phase_ms": null,
+     "phase_conf": null,
+     "gain_db": 0.8
+    },
+    {
+     "block": 11,
+     "blocks": [
+      12
+     ],
+     "t_in": 131.38,
+     "t_out": 138.48,
+     "why": [
+      "line",
+      "line"
+     ],
+     "lag_ms": 0,
+     "phase_ms": null,
+     "phase_conf": null,
+     "gain_db": -2.5
+    },
+    {
+     "block": 13,
+     "blocks": [
+      15
+     ],
+     "t_in": 150.33,
+     "t_out": 160.99,
+     "why": [
+      "line",
+      "line"
+     ],
+     "lag_ms": 0,
+     "phase_ms": null,
+     "phase_conf": null,
+     "gain_db": -1.0
+    },
+    {
+     "block": 20,
+     "blocks": [
+      5
+     ],
+     "t_in": 218.23,
+     "t_out": 229.42,
+     "why": [
+      "line",
+      "line"
+     ],
+     "lag_ms": 0,
+     "phase_ms": null,
+     "phase_conf": null,
+     "gain_db": -1.0
+    }
+   ],
+   "teaser_bars": 0,
+   "zero_ms": -49,
+   "lead_rel_ms": 0,
+   "lead_phase_conf": 1.13,
+   "answers": [],
+   "peak": null,
+   "end_src": [
+    205.6,
+    230.12
+   ],
+   "ending": "fade",
+   "last_word": 242.56
+  }
+ },
+ "pythonAuto": {
+  "style": "layer",
+  "plan": [
+   [
+    4,
+    [
+     4,
+     5,
+     6,
+     7
+    ]
+   ],
+   [
+    9,
+    [
+     10
+    ]
+   ],
+   [
+    11,
+    [
+     12
+    ]
+   ],
+   [
+    13,
+    [
+     15
+    ]
+   ],
+   [
+    20,
+    [
+     5
+    ]
+   ]
+  ],
+  "semis": -1,
+  "lead_semis": 0,
+  "lead": "Levitating",
+  "guest": "Watermelon Sugar - Harry Styles",
+  "bpm": 99,
+  "bar": 2.4242424242424243,
+  "rates": [
+   0.961,
+   1.037
+  ],
+  "guest_share": 0.364,
+  "sections": [
+   {
+    "label": "verse",
+    "start": 10,
+    "bars": 4
+   },
+   {
+    "label": "verse",
+    "start": 14,
+    "bars": 4
+   },
+   {
+    "label": "pre",
+    "start": 18,
+    "bars": 4
+   },
+   {
+    "label": "chorus",
+    "start": 22,
+    "bars": 4
+   },
+   {
+    "label": "chorus",
+    "start": 26,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "drive",
+    "start": 30,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "drive",
+    "start": 34,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "drive",
+    "start": 38,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "verse2",
+    "start": 42,
+    "bars": 4
+   },
+   {
+    "label": "drive",
+    "start": 46,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "chorus",
+    "start": 50,
+    "bars": 4
+   },
+   {
+    "label": "chorus",
+    "start": 54,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "chorus",
+    "start": 58,
+    "bars": 4
+   },
+   {
+    "label": "chorus",
+    "start": 62,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "verse2",
+    "start": 66,
+    "bars": 4
+   },
+   {
+    "label": "verse2",
+    "start": 70,
+    "bars": 4
+   },
+   {
+    "label": "verse2",
+    "start": 74,
+    "bars": 4
+   },
+   {
+    "label": "verse2",
+    "start": 78,
+    "bars": 4
+   },
+   {
+    "label": "pre",
+    "start": 82,
+    "bars": 4
+   },
+   {
+    "label": "final",
+    "start": 86,
+    "bars": 4
+   },
+   {
+    "label": "final",
+    "start": 90,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "verse2",
+    "start": 94,
+    "bars": 4
+   }
+  ],
+  "clashes": [
+   {
+    "lead_block": 4,
+    "guest_block": 4,
+    "blocks": 4,
+    "consonance": 0.241,
+    "sour": 0.099
+   },
+   {
+    "lead_block": 9,
+    "guest_block": 10,
+    "blocks": 1,
+    "consonance": 0.233,
+    "sour": 0.2
+   },
+   {
+    "lead_block": 11,
+    "guest_block": 12,
+    "blocks": 1,
+    "consonance": 0.233,
+    "sour": 0.038
+   },
+   {
+    "lead_block": 13,
+    "guest_block": 15,
+    "blocks": 1,
+    "consonance": 0.28,
+    "sour": 0.0
+   },
+   {
+    "lead_block": 20,
+    "guest_block": 5,
+    "blocks": 1,
+    "consonance": 0.252,
+    "sour": 0.0
+   }
+  ],
+  "conf": [
+   0.5,
+   0.5
+  ],
+  "grid": [
+   0.999999999999998,
+   0.9999999999999976
+  ],
+  "guest_labels": [
+   "verse",
+   "verse",
+   "verse",
+   "verse",
+   "pre",
+   "final",
+   "final",
+   "final",
+   "break",
+   "break",
+   "verse2",
+   "break",
+   "verse2",
+   "break",
+   "break",
+   "verse2",
+   "tail"
+  ],
+  "approved_layout": false,
+  "report": {
+   "turns": [
+    {
+     "block": 4,
+     "blocks": [
+      4,
+      5,
+      6,
+      7
+     ],
+     "t_in": 63.5,
+     "t_out": 99.66,
+     "why": [
+      "line",
+      "line"
+     ],
+     "lag_ms": 0,
+     "phase_ms": null,
+     "phase_conf": null,
+     "gain_db": -1.8
+    },
+    {
+     "block": 9,
+     "blocks": [
+      10
+     ],
+     "t_in": 111.99,
+     "t_out": 119.68,
+     "why": [
+      "line",
+      "pause"
+     ],
+     "lag_ms": 0,
+     "phase_ms": null,
+     "phase_conf": null,
+     "gain_db": 0.8
+    },
+    {
+     "block": 11,
+     "blocks": [
+      12
+     ],
+     "t_in": 131.38,
+     "t_out": 138.48,
+     "why": [
+      "line",
+      "line"
+     ],
+     "lag_ms": 0,
+     "phase_ms": null,
+     "phase_conf": null,
+     "gain_db": -2.5
+    },
+    {
+     "block": 13,
+     "blocks": [
+      15
+     ],
+     "t_in": 150.33,
+     "t_out": 160.99,
+     "why": [
+      "line",
+      "line"
+     ],
+     "lag_ms": 0,
+     "phase_ms": null,
+     "phase_conf": null,
+     "gain_db": -1.0
+    },
+    {
+     "block": 20,
+     "blocks": [
+      5
+     ],
+     "t_in": 218.23,
+     "t_out": 229.42,
+     "why": [
+      "line",
+      "line"
+     ],
+     "lag_ms": 0,
+     "phase_ms": null,
+     "phase_conf": null,
+     "gain_db": -1.0
+    }
+   ],
+   "teaser_bars": 0,
+   "zero_ms": -49,
+   "lead_rel_ms": 0,
+   "lead_phase_conf": 1.13,
+   "answers": [],
+   "peak": null,
+   "end_src": [
+    205.6,
+    230.12
+   ],
+   "ending": "fade",
+   "last_word": 242.56
+  },
+  "auto": {
+   "key_fit": 0.243,
+   "key_sour": 0.057,
+   "climax_db": [
+    0.8,
+    0.1
+   ],
+   "tempos": [
+    103.0,
+    95.5
+   ],
+   "words_per_s": [
+    2.12,
+    1.46
+   ],
+   "stretch": 0.039,
+   "switch_because": null,
+   "a_turn": 1,
+   "chorus_only": false,
+   "early_layer": false,
+   "b_start": 4
+  }
+ }
+}
