@@ -6,6 +6,10 @@
 #   Scripts/run_auto_remix_tests.sh pipeline   # plan-legality tests only
 #   Scripts/run_auto_remix_tests.sh render     # rendered-PCM quality tests only
 #   Scripts/run_auto_remix_tests.sh dj         # measured-structure DJ quality gates
+#   Scripts/run_auto_remix_tests.sh gate       # rendered-PCM quality gate + Swift/Python parity
+#
+# MIXR_GATE_FIXTURE_DIR=<dir> with `gate` also writes the synthetic fixtures
+# as WAV for Scripts/render_gate_parity.py (the Python oracle).
 #
 # Works on macOS (xcrun swiftc) and Linux (swiftc on PATH or $SWIFT_BIN).
 set -euo pipefail
@@ -42,18 +46,22 @@ SOURCES=(
   "$ROOT/Mixr/Models/AutoGainPolicy.swift"
   "$ROOT/Mixr/Models/AutoRemixDiagnostics.swift"
   "$ROOT/Mixr/Models/AutoOfflineMixdown.swift"
+  "$ROOT/Mixr/Models/AutoRenderMeters.swift"
+  "$ROOT/Mixr/Models/AutoRenderQualityGate.swift"
   "$ROOT/DevTests/AutoRemixTestStubs.swift"
 )
 
 run_harness() {
   local test_file="$1" out="$2"
+  shift 2
+  local extra=("$@")
   # Top-level statements require a single main file.
   local main="$ROOT/main.swift"
   cp "$test_file" "$main"
   trap 'rm -f "$ROOT/main.swift"' EXIT
 
   echo "Compiling $(basename "$test_file")…"
-  "${SWIFTC[@]}" -O "${SOURCES[@]}" "$main" -o "$out"
+  "${SWIFTC[@]}" -O "${SOURCES[@]}" ${extra[@]+"${extra[@]}"} "$main" -o "$out"
   rm -f "$main"
 
   echo "Running…"
@@ -72,4 +80,10 @@ fi
 
 if [[ "$WHICH" == "dj" || "$WHICH" == "all" ]]; then
   run_harness "$ROOT/DevTests/AutoRemixDJQualityTests.swift" /tmp/mixr_auto_dj_tests
+fi
+
+if [[ "$WHICH" == "gate" || "$WHICH" == "all" ]]; then
+  run_harness "$ROOT/DevTests/AutoRenderQualityGateTests.swift" /tmp/mixr_auto_gate_tests \
+    "$ROOT/DevTests/AutoRenderGateFixtures.swift" \
+    "$ROOT/DevTests/AutoRenderGateParityReference.swift"
 fi

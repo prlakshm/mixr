@@ -90,39 +90,16 @@ nonisolated enum AutoRemixDiagnostics {
         return n
     }
 
-    /// Estimated true peak from 4× oversampling (windowed-sinc
-    /// interpolation at phases 1/4, 1/2, 3/4), dBTP.
+    /// Estimated true peak from 4× oversampling, dBTP. Shares the gate's
+    /// meter (AutoRenderMeters.truePeakDB: the scipy resample_poly 81-tap
+    /// Kaiser FIR the Python critics use), so diagnostics and the render
+    /// quality gate always agree.
     static func truePeakDB(
         samples: [Float],
         sampleRate: Double
     ) -> Double {
         guard !samples.isEmpty else { return -120 }
-        // 16-tap Hann-windowed sinc per fractional phase.
-        let taps = 16
-        let half = taps / 2
-        let phases: [Double] = [0.25, 0.5, 0.75]
-        let kernels: [[Double]] = phases.map { phase in
-            (0..<taps).map { k in
-                let x = Double(k - half + 1) - phase
-                let sinc = x == 0 ? 1.0 : sin(.pi * x) / (.pi * x)
-                let w = 0.5 * (1 + cos(.pi * (Double(k - half + 1) - phase) / Double(half)))
-                return sinc * max(0, w)
-            }
-        }
-        var peak = Double(samplePeak(samples))
-        let n = samples.count
-        for i in 0..<n {
-            for kernel in kernels {
-                var acc = 0.0
-                for k in 0..<taps {
-                    let idx = i + k - half + 1
-                    guard idx >= 0, idx < n else { continue }
-                    acc += Double(samples[idx]) * kernel[k]
-                }
-                peak = max(peak, abs(acc))
-            }
-        }
-        return 20 * log10(max(peak, 1e-12))
+        return AutoRenderMeters.truePeakDB(channels: [samples])
     }
 
     // MARK: Silence
