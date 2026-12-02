@@ -1,27 +1,30 @@
 import Foundation
 
-// MARK: - Two-song mashup planner (round 9 port)
+// MARK: - Two-song mashup planner (port of the Python engine's automatic path)
 //
-// A straight port of the DECISION logic of the round-9 Python engine
-// (portfolio-engine/work/round9: mashup.py auto_job / story / build, shape.py, fullsong.sections,
-// clash.score). Rules in plain English live in round9/RULES.md; rule numbers are cited inline.
+// A straight port of the DECISION logic of the Python engine in portfolio-engine/work/auto1: round 9
+// (mashup.py story / build, shape.py, fullsong.sections, clash.score) plus the Dec 1 ending fixes
+// (rules 25–28) and the Dec 2 automatic picker (rules 29–34). Rules in plain English live in
+// work/auto1/RULES.md; rule numbers are cited inline.
 //
 // Given two songs' measured analysis (MashupAnalysis.swift) it decides:
-//   * which song carries the band (lead) and which is the guest            (rule 20)
-//   * the shared tempo and both key moves                                  (rule 11)
-//   * layer (guest voice over one band) or switch (whole records trade)    (rules 8, 19)
-//   * the turns: which guest blocks go where                               (rules 2, 3)
+//   * layer (guest voice over one band) or switch (whole records trade)    (rule 29)
+//   * which song carries the band (lead) and which is the guest            (rule 30)
+//   * the shared tempo and both key moves                                  (rules 31, 32, 11)
+//   * the turns: which guest blocks go where                               (rules 2, 3, 33)
 //   * when the front voice changes hands, at line ends / phrase gaps       (rules 5, 14, 17, 18)
 //   * each front voice's gain against the lead's chorus voice              (rules 4, 7)
 //   * the background layer under the last chorus, and the peak moment      (rule 21)
-//   * the ending: play_out / fade / ring, voice-driven when the transcript runs out (rules 12, 16, 25)
+//   * the ending: stop / play_out / fade (voice finishes or fades) / ring   (rules 12, 16, 25, 28, 34)
+//   * the edit points a renderer must treat specially (loop seam, body join) (rules 26, 27)
 //
 // Only the AUTOMATIC path is ported. The Python JOBS table's per-pair pins (`pins`, `fully_pinned`,
 // `chorus_only`, `b_start`, `voice_offset_db`, `end_block`) are hand edits for specific songs and do not
-// ship (PORTING_PLAN.md, item B). The round-10 gap answers are off in round 9 (ANSWERS = False) and are
-// not ported. Rendering (time-stretch, stems, envelopes, drum alignment) is out of scope; where Python
-// measures the RENDERED audio (vocal activity, loudness), this port measures the same source audio
-// through the analysis envelope mapped by the same tempo ratio — see `StretchedClip`.
+// ship (PORTING_PLAN.md, item B). An ear note naming the lead (Python EAR_LEAD) is an option the caller
+// passes, never data inside the planner. The round-10 gap answers are off (ANSWERS = False) and are not
+// ported. Rendering (time-stretch, stems, envelopes, drum alignment) is out of scope; where Python measures
+// the RENDERED audio (vocal activity, loudness), this port measures the same source audio through the
+// analysis envelope mapped by the same tempo ratio — see `StretchedClip`.
 //
 // Every decision carries a reason string and a confidence (AGENTS.md "Track confidence").
 
@@ -55,6 +58,9 @@ nonisolated enum MashupEndingMode: String, Codable, Sendable {
     case fade
     /// Nothing is left to sing: the last line rings 1.5 s.
     case ring
+    /// The lead record comes to a full stop after its last chorus has begun and its singer never comes back
+    /// in front: the track ends in the middle of that silence (rule 34).
+    case stop
 }
 
 nonisolated struct MashupDecisionNote: Codable, Sendable, Equatable {
@@ -82,40 +88,61 @@ nonisolated struct MashupSongShape: Sendable {
     let chorusInferred: Bool
 
     func barOf(_ k: Int) -> Int { starts[body[k]] }
+    /// Effective (felt) tempo: the measured BPM, halved for songs felt in half time.
     var tempo: Double { song.bpm / Double(per) }
-    /// min(grid confidence, section confidence): how far the arrangement can trust this song.
-    var trust: Double { min(song.gridConfidence, sectionConfidence) }
+    /// Body blocks labelled chorus or final.
+    var chorusBlocks: Int { labels.filter(\.isChorus).count }
+}
+
+/// The harmony measure for one relative key move, over the planned turns.
+nonisolated struct MashupKeyFit: Codable, Sendable, Equatable {
+    /// The second song moved this many semitones against the lead.
+    var move: Int
+    /// Vocal-weighted consonance and sour-note share, averaged over the planned turns by turn length.
+    var consonance: Double
+    var sour: Double
 }
 
 nonisolated struct MashupAutoSettings: Codable, Sendable {
     var lead: String
     var guest: String
+    /// "beat grid", "more chorus", "bigger last chorus" or "your note" (rule 30).
+    var leadBecause: String
     var leadNote: MashupDecisionNote
     var bpm: Int
+    /// "lead's club tempo" or "meet in the middle" (rule 31).
+    var tempoBecause: String
     var tempoNote: MashupDecisionNote
-    /// Tempos (felt) of lead and guest before the move.
+    /// Effective tempos of lead and guest before the move.
     var tempos: [Double]
-    /// Lead key move, semitones (-1…1).
+    /// The lead's single-song club tempo: toward 124 BPM, at most 6% down or 8% up.
+    var clubTempo: Int
+    /// Lead key move, semitones (−1…0: never raised).
     var leadSemis: Int
-    /// Guest key move, semitones (-2…2).
+    /// Guest key move, semitones (−2…+2).
     var guestSemis: Int
+    /// "same key" or "most consonant" (rule 32).
+    var keyBecause: String
     var keyFit: Double
     var keySour: Double
+    /// Every relative move −2…+2, measured over the planned turns.
+    var keyFits: [MashupKeyFit]
     var keyNote: MashupDecisionNote
     var style: MashupStyle
-    /// "grid", "same voice", "feel", "tempo", or nil for layer.
+    /// "grid", "same voice", "tempo", or nil for layer (rule 29).
     var switchBecause: String?
     var styleNote: MashupDecisionNote
     var voiceDistance: Double?
-    var wordsPerSecond: [Double]
     var stretchNeeded: Double
     var climaxDb: [Double]
+    /// Chorus blocks of lead and guest.
+    var chorusBlocks: [Int]
+    /// What makes the pair a weak match, if anything: "beat grid untrusted", "tempos far apart".
+    var weakMatch: [String]
     /// Lead blocks between guest turns (2 for switch, 1 for layer).
     var aTurn: Int
-    /// A layered guest sings only its choruses when it has enough of them for three turns.
+    /// A layered guest sings only its choruses when it has two turns' worth of them (rule 33).
     var chorusOnly: Bool
-    /// Same kind of voice: the guest is heard early and quietly under the first chorus.
-    var earlyLayer: Bool
     /// Layer only: the guest starts at its last pre-chorus before its first chorus.
     var guestStartBlock: Int?
 }
@@ -183,13 +210,52 @@ nonisolated struct MashupEnding: Codable, Sendable {
     /// Lead source seconds where the planned body stops, and the record's real end.
     var sourceEnd: Double
     var recordEnd: Double
-    /// Output seconds where the body (before any play-out) ends.
+    /// Output seconds where the body (before any play-out or continuation) ends.
     var bodyEnd: Double
-    /// play_out: output seconds where the record's real end lands. fade: where the line in progress ends.
+    /// play_out: output seconds where the record's real end lands. fade: where the line in progress ends (the
+    /// body end when nobody sings at the stop or when the voice fades with the band). stop: the cut.
+    /// ring: the body end.
     var outputEnd: Double
     /// The transcript had no word left but the lead's vocal stem was still singing (rule 25).
     var voiceDriven: Bool
+    /// fade: the singer is mid-line with no line end or breath within two bars, so the voice fades out with
+    /// the band over four bars from one bar before the stop. It is never cut (rule 28).
+    var voiceFades: Bool
+    /// fade: lead source seconds where the line in progress ends (a transcript line end the voice confirms, or
+    /// a 0.25 s breath), or the stop itself when nobody sings there. nil when the voice fades.
+    var sungEndSource: Double?
+    /// Rule 34: the silent span (lead source seconds) found between the first final-chorus block and the stop,
+    /// and the seconds the singer is in front after it. Present whenever a silence was found, used or not.
+    var recordStop: [Double]?
+    var inFrontAfter: Double?
+    /// stop: output seconds of the cut, the middle of the record's own silence.
+    var cutTime: Double?
+    /// The closing fade where the plan fixes it: voiceFades (every bus from one bar before the stop, four bars)
+    /// and stop (0.1 s before the cut). nil where the renderer derives it from the last sung frame.
+    var fadeStart: Double?
+    var fadeSeconds: Double?
     var note: MashupDecisionNote
+}
+
+/// A place the renderer must treat specially, declared by the plan so the quality gate can check the PCM there.
+nonisolated struct MashupEditPoint: Codable, Sendable, Equatable {
+    enum Kind: String, Codable, Sendable {
+        /// The intro plays an 8-bar window twice: a hard cut on a downbeat, 5 ms microfade each side (rule 26).
+        case loopSeam = "loop_seam"
+        /// Whatever follows the body (the record's own ending, or its continuation under a fade) overlaps the
+        /// body's own 30 ms fade-out: an equal-power crossfade with real overlap (rule 27).
+        case bodyJoin = "body_join"
+    }
+    var kind: Kind
+    /// Output seconds of the seam, or of the body's end.
+    var time: Double
+    /// Output seconds a quality gate should inspect.
+    var regionStart: Double
+    var regionEnd: Double
+    /// Microfade on each side (seam) or crossfade overlap (join), seconds.
+    var fadeSeconds: Double
+    var curve: String
+    var rule: Int
 }
 
 nonisolated struct MashupPlan: Codable, Sendable {
@@ -205,6 +271,8 @@ nonisolated struct MashupPlan: Codable, Sendable {
     var backgroundLayers: [MashupLayer]
     var peak: MashupPeak?
     var ending: MashupEnding
+    /// Edit points the renderer must honour and the quality gate should check (rules 26, 27).
+    var editPoints: [MashupEditPoint]
     /// Bars of sung teaser kept before the body (rule 15).
     var teaserBars: Int
     var guestShare: Double
@@ -502,25 +570,101 @@ nonisolated enum MashupPlanner {
         return Double(i + 1) * hop
     }
 
-    /// End (source seconds) of the line in progress at `srcT` if it ends within `maxS`; with no
-    /// transcribed line there, the voice runs to its next 0.25 s breath (rule 25).
-    static func lineThrough(_ s: MashupSongAnalysis, _ srcT: Double, maxS: Double) -> Double {
-        for l in lines(s, hooks: []) where l.start < srcT && srcT < l.end {
-            return l.end - srcT <= maxS ? l.end : srcT
+    /// The voice's "loud level" threshold: the 90th percentile of its sounding 10 ms frames, minus `belowDb`.
+    static func voiceThreshold(_ s: MashupSongAnalysis, belowDb: Double) -> Double? {
+        let loud = s.vocalEnvelope.monoDb.values.filter { $0 > -70 }
+        return loud.isEmpty ? nil : percentile(loud, 90) - belowDb
+    }
+
+    /// Which 10 ms frames of the vocal track between `lo` and `hi` source seconds are sung: within 18 dB of the
+    /// voice's loud level, so bleed and quiet ad-libs don't count as a line (shape.singing).
+    static func singing(_ s: MashupSongAnalysis, _ lo: Double, _ hi: Double) -> [Bool] {
+        guard let thr = voiceThreshold(s, belowDb: 18) else { return [] }
+        let d = s.vocalEnvelope.monoDb.values
+        let i0 = max(Int((lo / hop).rounded(.toNearestOrEven)), 0)
+        let i1 = min(max(Int((hi / hop).rounded(.toNearestOrEven)), 0), d.count)
+        return i0 < i1 ? (i0..<i1).map { d[$0] > thr } : []
+    }
+
+    /// Where the line in progress at a mid-song stop ends (shape.line_through, rule 28).
+    enum LineThrough: Equatable, Sendable {
+        /// The voice finishes at this source second: a transcript line end the voice confirms, a 0.25 s breath,
+        /// or the stop itself when nobody is singing there.
+        case ends(at: Double)
+        /// Mid-line with no line end or breath within reach: the voice fades out with the band, never cut.
+        case voiceFades
+    }
+
+    /// The transcript decides first (a line containing the stop that ends within `maxS`, confirmed by the voice
+    /// having stopped 0.15–0.35 s after it); the vocal track covers lines it missed, split badly or ended early.
+    static func lineThrough(_ s: MashupSongAnalysis, _ srcT: Double, maxS: Double) -> LineThrough {
+        var t = srcT
+        for l in lines(s, hooks: []) where l.start < srcT && srcT < l.end && l.end - srcT <= maxS {
+            t = l.end
+            break
         }
-        let env = s.vocalEnvelope.monoDb.values
-        let i0 = Int(srcT / hop)
-        let i1 = min(Int((srcT + maxS) / hop), env.count)
-        guard i1 - i0 > 1 else { return srcT }
-        let ref = s.vocalEnvelope.samplePeakRefDb
-        let on = (i0..<i1).map { env[$0] > ref - 30 }
-        guard on.prefix(5).contains(true) else { return srcT }
+        if t > srcT && !singing(s, t + 0.15, t + 0.35).contains(true) { return .ends(at: t) }
+        if t == srcT && !singing(s, srcT - 0.1, srcT + 0.1).contains(true) { return .ends(at: srcT) }
         var gap = 0
-        for (k, v) in on.enumerated() {
+        for (k, v) in singing(s, t, srcT + maxS).enumerated() {
             gap = v ? 0 : gap + 1
-            if gap >= 25 { return srcT + Double(k - 24) * hop }
+            if gap >= 25 { return .ends(at: t + Double(k - 24) * hop) }  // the line ends where the breath starts
         }
-        return srcT + Double(on.count) * hop
+        return .voiceFades
+    }
+
+    /// Seconds after source second `t` in which the singer is in front: within `withinDb` of the voice's own loud
+    /// level. Outro ad-libs and echoes sit well under that; a chorus that resumes after a pause does not.
+    static func inFrontAfter(_ s: MashupSongAnalysis, _ t: Double, withinDb: Double = 10) -> Double {
+        guard let thr = voiceThreshold(s, belowDb: withinDb) else { return 0 }
+        let d = s.vocalEnvelope.monoDb.values
+        let i0 = max(Int(t / hop), 0)
+        return i0 < d.count ? Double((i0..<d.count).filter { d[$0] > thr }.count) * hop : 0
+    }
+
+    /// Mean power, in dB, of a 10 ms power envelope over [t0, t1) seconds, each frame weighted by its overlap.
+    static func meanPowerDb(_ env: [Double], hop h: Double, from t0: Double, to t1: Double, silent: Double = -200) -> Double {
+        let s0 = t0 / h, s1 = t1 / h
+        var j = Int(s0.rounded(.down)), acc = 0.0, w = 0.0
+        while Double(j) < s1 {
+            let ov = min(s1, Double(j + 1)) - max(s0, Double(j))
+            if ov > 0 {
+                acc += ov * pow(10, (j >= 0 && j < env.count ? env[j] : silent) / 10)
+                w += ov
+            }
+            j += 1
+        }
+        return w > 0 ? 10 * log10(max(acc / w, 1e-30)) : silent
+    }
+
+    /// A full stop inside a record (shape.record_stop): every stem together under `quietDb` for at least
+    /// `minSeconds` between `from` and `to` (source seconds), with sound before it and again after it inside that
+    /// span. 50 ms frames from `from`, as the engine measures them. nil without a record-level measurement.
+    static func recordStop(_ s: MashupSongAnalysis, from tFrom: Double, to tTo: Double, quietDb: Double = -50,
+                           minSeconds: Double = 0.6) -> (start: Double, end: Double)? {
+        guard let rec = s.recordLevel else { return nil }
+        let h = 2205  // 50 ms at 44.1 kHz
+        let a = Int(max(tFrom, 0) * sampleRate)
+        let b = min(Int(tTo * sampleRate), Int((s.duration * sampleRate).rounded()))
+        let n = (b - a) / h
+        guard n >= 4 else { return nil }
+        let quiet = (0..<n).map { k in
+            meanPowerDb(rec.powerDb.values, hop: rec.hop, from: Double(a + k * h) / sampleRate, to: Double(a + (k + 1) * h) / sampleRate) < quietDb
+        }
+        var k = 0
+        while k < n {
+            if quiet[k] {
+                var e = k
+                while e + 1 < n && quiet[e + 1] { e += 1 }
+                if Double(e - k + 1) * 0.05 >= minSeconds && k > 0 && e + 1 < n {
+                    return (tFrom + Double(k) * 0.05, tFrom + Double(e + 1) * 0.05)
+                }
+                k = e + 1
+            } else {
+                k += 1
+            }
+        }
+        return nil
     }
 
     // MARK: Key consonance (clash.score)
@@ -568,25 +712,21 @@ nonisolated enum MashupPlanner {
         return (total / (weight + 1e-9), sour / (sung + 1e-9))
     }
 
-    // MARK: Pair settings (mashup.auto_job)
+    // MARK: Pair settings (mashup.auto_job, the Dec 2 automatic picker: rules 29–33)
 
+    /// A second song follows the lead's club tempo only within this stretch (rule 31).
+    static let guestFollow = 0.08
+    /// Two songs further apart than this at their meeting tempo trade whole records (rules 11, 29).
+    static let maxStretch = 0.11
+
+    /// How far the last chorus rises over the song's typical block, dB.
     static func climaxDb(_ x: MashupSongShape) -> Double {
         let e = x.labels.indices.map { blockEnergy(x.song, x.barOf($0), 4 * x.per) }
         let f = x.labels.indices.filter { x.labels[$0] == .final }.map { e[$0] }
         return f.isEmpty ? 0 : 20 * log10(mean(f) / median(e))
     }
 
-    /// Sung words per second across the song's choruses.
-    static func density(_ x: MashupSongShape) -> Double {
-        var secs = 0.0, n = 0
-        for k in x.labels.indices where x.labels[k].isChorus {
-            let a = x.song.t(x.barOf(k)), b = x.song.t(x.barOf(k) + 4 * x.per)
-            secs += b - a
-            n += x.song.wordTimes.filter { $0 >= a && $0 < b }.count
-        }
-        return secs > 0 ? Double(n) / secs : 0
-    }
-
+    /// Timbre distance between the two voices (MFCC 1–19 means, in units of their spread). Under 0.5 they blur.
     static func voiceDistance(_ a: MashupSongAnalysis, _ b: MashupSongAnalysis) -> Double? {
         guard let ta = a.vocalTimbre, let tb = b.vocalTimbre, ta.mean.count == tb.mean.count, ta.mean.count > 1 else { return nil }
         var s = 0.0
@@ -597,84 +737,187 @@ nonisolated enum MashupPlanner {
         return sqrt(s) / sqrt(Double(ta.mean.count - 1))
     }
 
-    static func autoSettings(_ a: MashupSongAnalysis, _ b: MashupSongAnalysis, options: Options = Options()) throws
-        -> (settings: MashupAutoSettings, lead: MashupSongShape, guest: MashupSongShape) {
-        var A = try shape(a), B = try shape(b)
-        let ta = A.trust, tb = B.trust
-        let ca0 = climaxDb(A), cb0 = climaxDb(B)
-        var leadReason: String
-        if tb > ta + 0.05 || (abs(tb - ta) <= 0.05 && cb0 > ca0) {
-            swap(&A, &B)
-            leadReason = tb > ta + 0.05
-                ? "\(A.song.id) has the more reliable grid (trust \(fmt(tb)) vs \(fmt(ta)))"
-                : "trust tie (\(fmt(tb)) vs \(fmt(ta))): \(A.song.id) has the bigger climax (\(fmt(cb0)) vs \(fmt(ca0)) dB)"
-        } else {
-            leadReason = ta > tb + 0.05
-                ? "\(A.song.id) has the more reliable grid (trust \(fmt(ta)) vs \(fmt(tb)))"
-                : "trust tie (\(fmt(ta)) vs \(fmt(tb))): \(A.song.id) has the bigger climax (\(fmt(ca0)) vs \(fmt(cb0)) dB)"
-        }
-        if let o = options.leadOverride, o == B.song.id {
-            swap(&A, &B)
-            leadReason = "ear note picks \(A.song.id) as lead (automatic choice was \(B.song.id): \(leadReason))"
-        }
-        guard let ca = A.labels.firstIndex(where: \.isChorus) else { throw MashupPlannerError.noChorus(A.song.id) }
-        guard let cb = B.labels.firstIndex(where: \.isChorus) else { throw MashupPlannerError.noChorus(B.song.id) }
-        let ea = A.tempo, eb = B.tempo
-        let bpm = Int(sqrt(ea * eb).rounded(.toNearestOrEven))
-        var best: (v: Double, L: Int, G: Int, c: Double, sour: Double)? = nil
-        var scores: [Double] = []
-        for L in -1...1 {
-            for G in -2...2 where abs(L) + abs(G) <= 2 {
-                let (c, sour) = score(voice: B.song.fineChroma, harmony: A.song.fineChroma, vi: B.barOf(cb), vper: B.per,
-                                      vshift: G - L, ii: A.barOf(ca), iper: A.per, ishift: 0, n: 8)
-                let v = c - 0.015 * Double(abs(L) + abs(G))
-                scores.append(v)
-                if best == nil || v > best!.v { best = (v, L, G, c, sour) }
-            }
-        }
-        let key = best!
-        let runnerUp = scores.sorted(by: >).dropFirst().first ?? key.v
-        let dens = [density(A), density(B)]
+    /// Rule 29: layer or switch, decided first and independent of who leads. Records trade places only when one
+    /// voice cannot ride the other band: an untrusted beat grid, the same kind of voice, or tempos more than 11%
+    /// from their meeting point.
+    static func chooseStyle(_ a: MashupSongShape, _ b: MashupSongShape)
+        -> (style: MashupStyle, because: String?, stretch: Double, voiceDistance: Double?) {
+        let ea = a.tempo, eb = b.tempo
         let stretch = sqrt(max(ea, eb) / min(ea, eb)) - 1
-        let minGrid = min(A.song.gridConfidence, B.song.gridConfidence)
-        let vd = minGrid < 0.9 ? nil : voiceDistance(A.song, B.song)
+        let minGrid = min(a.song.gridConfidence, b.song.gridConfidence)
+        let vd = minGrid < 0.9 ? nil : voiceDistance(a.song, b.song)
         let why: String?
         if minGrid < 0.9 { why = "grid" }
         else if let vd, vd < switchVoiceDistance { why = "same voice" }
-        else if dens.max()! / max(dens.min()!, 1e-6) >= 1.5 { why = "feel" }
-        else if stretch > 0.08 { why = "tempo" }
+        else if stretch > maxStretch { why = "tempo" }
         else { why = nil }
-        let style: MashupStyle = why == nil ? .layer : .switchRecords
-        let pre = (0..<cb).filter { B.labels[$0] == .pre }
-        let enough = B.labels.filter(\.isChorus).count >= 3 * turnBlocks
-        let styleReason: String
-        switch why {
-        case "grid": styleReason = "switch: a beat grid is untrusted (\(fmt(minGrid)) < 0.9), never sing over a band we can't lock to"
-        case "same voice": styleReason = "switch: the voices blur (timbre distance \(fmt(vd ?? 0)) < 0.5)"
-        case "feel": styleReason = "switch: vocal densities clash (\(fmt(dens[0])) vs \(fmt(dens[1])) words/s)"
-        case "tempo": styleReason = "switch: meeting tempo would stretch a song \(fmt(stretch * 100))% (> 8%)"
-        default:
-            styleReason = "layer: grids trusted, voices distinct" + (vd == nil ? " (no timbre measured: same-voice check skipped)" : " (timbre distance \(fmt(vd!)))")
-                + ", densities compatible, stretch \(fmt(stretch * 100))%"
+        return (why == nil ? .layer : .switchRecords, why, stretch, vd)
+    }
+
+    /// Rule 30: which song carries the band; `swap` is true when `b` should lead. The reliable beat grid first
+    /// (a gap over 0.05). Section confidence does not enter: a title hook the transcript missed must not cost a
+    /// song the lead. Then, layered: more chorus blocks (tie: bigger last chorus). Switching: bigger last chorus,
+    /// since that song owns the ending (tie: more chorus).
+    static func leadSwap(_ a: MashupSongShape, _ b: MashupSongShape, style: MashupStyle) -> (swap: Bool, because: String) {
+        let ga = a.song.gridConfidence, gb = b.song.gridConfidence
+        if abs(ga - gb) > 0.05 { return (gb > ga, "beat grid") }
+        let ca = (a.chorusBlocks, climaxDb(a)), cb = (b.chorusBlocks, climaxDb(b))
+        if style == .layer {
+            return (cb.0 > ca.0 || (cb.0 == ca.0 && cb.1 > ca.1), ca.0 != cb.0 ? "more chorus" : "bigger last chorus")
         }
-        let keyConf = min(A.song.key?.confidence ?? 0.5, B.song.key?.confidence ?? 0.5)
+        return (cb.1 > ca.1 || (cb.1 == ca.1 && cb.0 > ca.0), ca.1 != cb.1 ? "bigger last chorus" : "more chorus")
+    }
+
+    /// The single-song club tempo (fullsong.tempo) for an effective tempo: toward 124 BPM, at most 6% down and
+    /// 8% up from the song's own.
+    static func clubTempo(_ effective: Double) -> Int {
+        Int(min(max(124, effective * 0.94), effective * 1.08).rounded(.toNearestOrEven))
+    }
+
+    /// Rule 31: the lead plays at its own club tempo when the second song can follow within 8%; otherwise the
+    /// two meet in the middle (geometric mean).
+    static func chooseTempo(leadEffective ea: Double, guestEffective eb: Double) -> (bpm: Int, because: String) {
+        let club = clubTempo(ea)
+        if abs(Double(club) / eb - 1) <= guestFollow { return (club, "lead's club tempo") }
+        return (Int(sqrt(ea * eb).rounded(.toNearestOrEven)), "meet in the middle")
+    }
+
+    /// A key's home pitch class: a minor key counts as its relative major.
+    static func homePitchClass(_ k: MashupKey?) -> Int? {
+        guard let pc = k?.pitchClass, let mode = k?.mode else { return nil }
+        return (pc + (mode == "min" ? 3 : 0)) % 12
+    }
+
+    /// Rule 32: the relative move of the second song against the lead (−2…+2). If both songs share a mode and a
+    /// move of at most 2 semitones puts them in the same home key, and that move's consonance over the planned
+    /// turns is within 0.05 of the best, take it ("same key"). Otherwise the move maximising consonance minus
+    /// 0.015 per semitone ("most consonant"). `fits` is ordered −2…+2.
+    static func chooseKeyMove(_ fits: [MashupKeyFit], leadKey: MashupKey?, guestKey: MashupKey?) -> (move: Int, because: String) {
+        let top = fits.map(\.consonance).max() ?? 0
+        if let ha = homePitchClass(leadKey), let hb = homePitchClass(guestKey), leadKey?.mode == guestKey?.mode {
+            let align = ((ha - hb + 6) % 12 + 12) % 12 - 6
+            if abs(align) <= 2, let f = fits.first(where: { $0.move == align }), f.consonance >= top - 0.05 {
+                return (align, "same key")
+            }
+        }
+        var best = fits[0]
+        for f in fits.dropFirst() where f.consonance - 0.015 * Double(abs(f.move)) > best.consonance - 0.015 * Double(abs(best.move)) {
+            best = f
+        }
+        return (best.move, "most consonant")
+    }
+
+    /// Split a relative move between the records: never raise the lead; lower it by one when the second song
+    /// would otherwise go up (rule 32). Total movement stays |move| ≤ 2 semitones (rule 11).
+    static func splitKeyMove(_ move: Int) -> (lead: Int, guest: Int) {
+        for L in -1...1 {
+            for G in -2...2 where G - L == move && abs(L) + abs(G) == abs(move) { return (L, G) }
+        }
+        return (0, move)
+    }
+
+    /// Every setting from measurements, in the engine's order: layer or switch, lead, tempo, what the second song
+    /// may sing, then the key over the turns that will actually be sung.
+    static func autoSettings(_ a: MashupSongAnalysis, _ b: MashupSongAnalysis, options: Options = Options()) throws
+        -> (settings: MashupAutoSettings, lead: MashupSongShape, guest: MashupSongShape) {
+        var A = try shape(a), B = try shape(b)
+        // 1. Layer or switch (rule 29).
+        let st = chooseStyle(A, B)
+        // 2. Lead (rule 30). An ear note may override.
+        let (swapLead, automaticBecause) = leadSwap(A, B, style: st.style)
+        var leadBecause = automaticBecause
+        let automaticLead = swapLead ? B.song.id : A.song.id
+        if swapLead { swap(&A, &B) }
+        if let o = options.leadOverride, o == B.song.id {
+            swap(&A, &B)
+            leadBecause = "your note"
+        }
+        guard let ca = A.labels.firstIndex(where: \.isChorus) else { throw MashupPlannerError.noChorus(A.song.id) }
+        guard let cb = B.labels.firstIndex(where: \.isChorus) else { throw MashupPlannerError.noChorus(B.song.id) }
+        // 3. Tempo (rule 31).
+        let (bpm, tempoBecause) = chooseTempo(leadEffective: A.tempo, guestEffective: B.tempo)
+        // 4. What the second song may sing (rule 33): layered, only its choruses when it has two turns' worth.
+        let aTurn = st.style == .switchRecords ? 2 : 1
+        let chorusOnly = st.style == .layer && B.chorusBlocks >= 2 * turnBlocks
+        let pre = (0..<cb).filter { B.labels[$0] == .pre }
+        let guestStart = st.style == .layer ? pre.last : nil
+        // 5. Key (rule 32): measured over the planned turns, not the first 8 chorus bars.
+        var planned = story(lead: A, guest: B, style: st.style, aTurn: aTurn, chorusOnly: chorusOnly, guestStart: guestStart)
+        if planned.isEmpty { planned = [(ca, [cb])] }
+        let fits = (-2...2).map { rel -> MashupKeyFit in
+            var c = 0.0, sour = 0.0, w = 0.0
+            for (k, g) in planned {
+                let f = score(voice: B.song.fineChroma, harmony: A.song.fineChroma, vi: B.barOf(g[0]), vper: B.per, vshift: rel,
+                              ii: A.barOf(k), iper: A.per, ishift: 0, n: 4 * g.count)
+                c += f.consonance * Double(g.count); sour += f.sour * Double(g.count); w += Double(g.count)
+            }
+            return MashupKeyFit(move: rel, consonance: c / w, sour: sour / w)
+        }
+        let (move, keyBecause) = chooseKeyMove(fits, leadKey: A.song.key, guestKey: B.song.key)
+        let (leadSemis, guestSemis) = splitKeyMove(move)
+        let chosen = fits.first { $0.move == move }!
+        let minGrid = min(A.song.gridConfidence, B.song.gridConfidence)
+        var weak: [String] = []
+        if minGrid < 0.9 { weak.append("beat grid untrusted") }
+        if st.stretch > maxStretch { weak.append("tempos far apart") }
+        // Notes: what each decision rests on, and how far those measurements can be trusted.
+        let climaxA = climaxDb(A), climaxB = climaxDb(B)
+        let sectionTrust = min(A.sectionConfidence, B.sectionConfidence)
+        let leadReason: String
+        let leadConfidence: Double
+        switch leadBecause {
+        case "beat grid":
+            leadReason = "\(A.song.id) has the more reliable beat grid (\(fmt(A.song.gridConfidence)) vs \(fmt(B.song.gridConfidence)))"
+            leadConfidence = A.song.gridConfidence
+        case "your note":
+            leadReason = "your note picks \(A.song.id) (the rules would pick \(automaticLead))"
+            leadConfidence = 1
+        case "more chorus":
+            leadReason = "\(A.song.id) has more chorus (\(A.chorusBlocks) vs \(B.chorusBlocks) blocks)"
+                + (st.style == .layer ? "; layered, the other song only visits" : "; switching, the climaxes tie")
+            leadConfidence = sectionTrust
+        default:
+            leadReason = "\(A.song.id) has the bigger last chorus (\(fmt(climaxA)) vs \(fmt(climaxB)) dB)"
+                + (st.style == .layer ? "; layered, the chorus counts tie" : "; switching, it owns the ending")
+            leadConfidence = sectionTrust
+        }
+        let styleReason: String
+        switch st.because {
+        case "grid": styleReason = "switch: a beat grid is untrusted (\(fmt(minGrid)) < 0.9), never sing over a band we can't lock to"
+        case "same voice": styleReason = "switch: the voices blur (timbre distance \(fmt(st.voiceDistance ?? 0)) < 0.5)"
+        case "tempo": styleReason = "switch: the tempos are \(fmt(st.stretch * 100))% from their meeting point (> 11%)"
+        default:
+            styleReason = "layer: grids trusted, "
+                + (st.voiceDistance == nil ? "no timbre measured (same-voice check skipped)" : "voices distinct (timbre distance \(fmt(st.voiceDistance!)))")
+                + ", tempos \(fmt(st.stretch * 100))% from their meeting point"
+        }
+        let tempoReason = tempoBecause == "lead's club tempo"
+            ? "the lead's club tempo \(clubTempo(A.tempo)) (from \(fmt(A.tempo))); the second song follows from \(fmt(B.tempo)) within 8%"
+            : "the lead's club tempo \(clubTempo(A.tempo)) is more than 8% from the second song's \(fmt(B.tempo)): the geometric mean of \(fmt(A.tempo)) and \(fmt(B.tempo))"
+        let runnerUp = fits.filter { $0.move != move }.map { $0.consonance - 0.015 * Double(abs($0.move)) }.max() ?? 0
+        let keyReason = keyBecause == "same key"
+            ? "moving the second song \(move) st puts both in the same key; its consonance \(fmt(chosen.consonance)) is within 0.05 of the best"
+            : "the most consonant move over the planned turns: \(move) st, consonance \(fmt(chosen.consonance)) (sour \(fmt(chosen.sour))), margin \(fmt(chosen.consonance - 0.015 * Double(abs(move)) - runnerUp))"
+        let keyConfidence = keyBecause == "same key"
+            ? min(A.song.key?.confidence ?? 0.5, B.song.key?.confidence ?? 0.5)
+            : sectionTrust
         let settings = MashupAutoSettings(
             lead: A.song.id, guest: B.song.id,
-            leadNote: MashupDecisionNote(reason: leadReason, confidence: A.trust),
+            leadBecause: leadBecause,
+            leadNote: MashupDecisionNote(reason: leadReason, confidence: leadConfidence),
             bpm: bpm,
-            tempoNote: MashupDecisionNote(reason: "geometric mean of \(fmt(ea)) and \(fmt(eb)) BPM; each song stretched \(fmt(stretch * 100))%",
-                                          confidence: minGrid),
-            tempos: [ea, eb],
-            leadSemis: key.L, guestSemis: key.G, keyFit: key.c, keySour: key.sour,
-            keyNote: MashupDecisionNote(reason: "best first-chorus consonance \(fmt(key.c)) (sour \(fmt(key.sour))), margin \(fmt(key.v - runnerUp)) over the next move",
-                                        confidence: keyConf),
-            style: style, switchBecause: why,
-            styleNote: MashupDecisionNote(reason: styleReason, confidence: min(A.trust, B.trust) * (vd == nil && why == nil ? 0.5 : 1)),
-            voiceDistance: vd, wordsPerSecond: dens, stretchNeeded: stretch, climaxDb: [climaxDb(A), climaxDb(B)],
-            aTurn: style == .switchRecords ? 2 : 1,
-            chorusOnly: style == .layer && enough,
-            earlyLayer: why == "same voice",
-            guestStartBlock: style == .layer ? pre.last : nil)
+            tempoBecause: tempoBecause,
+            tempoNote: MashupDecisionNote(reason: tempoReason, confidence: minGrid),
+            tempos: [A.tempo, B.tempo],
+            clubTempo: clubTempo(A.tempo),
+            leadSemis: leadSemis, guestSemis: guestSemis,
+            keyBecause: keyBecause, keyFit: chosen.consonance, keySour: chosen.sour, keyFits: fits,
+            keyNote: MashupDecisionNote(reason: keyReason, confidence: keyConfidence),
+            style: st.style, switchBecause: st.because,
+            styleNote: MashupDecisionNote(reason: styleReason, confidence: minGrid * (st.voiceDistance == nil && st.because == nil ? 0.5 : 1)),
+            voiceDistance: st.voiceDistance, stretchNeeded: st.stretch, climaxDb: [climaxA, climaxB],
+            chorusBlocks: [A.chorusBlocks, B.chorusBlocks], weakMatch: weak,
+            aTurn: aTurn, chorusOnly: chorusOnly, guestStartBlock: guestStart)
         return (settings, A, B)
     }
 
@@ -687,15 +930,21 @@ nonisolated enum MashupPlanner {
         return ok.sorted().filter { k in (0..<r).allSatisfy { ok.contains(k + $0) } }
     }
 
-    /// Both songs go forward in their own order (rule 2); turns are up to 16 bars (rule 3).
     static func story(_ job: MashupAutoSettings, lead: MashupSongShape, guest: MashupSongShape) -> [(Int, [Int])] {
+        story(lead: lead, guest: guest, style: job.style, aTurn: job.aTurn, chorusOnly: job.chorusOnly, guestStart: job.guestStartBlock)
+    }
+
+    /// Both songs go forward in their own order (rule 2); turns are up to 16 bars (rule 3). Returns
+    /// [(lead block, [guest blocks])].
+    static func story(lead: MashupSongShape, guest: MashupSongShape, style: MashupStyle, aTurn: Int, chorusOnly: Bool,
+                      guestStart: Int?) -> [(Int, [Int])] {
         let lab = lead.labels, glab = guest.labels
         guard let fc = lab.firstIndex(where: \.isChorus) else { return [] }
         var k = fc
         while k + 1 < lab.count && lab[k + 1].isChorus { k += 1 }  // the last block of the first chorus
         let fin = lab.firstIndex(of: .final) ?? lab.count
-        var allowed = glab.indices.filter { i in (job.chorusOnly ? glab[i].isChorus : glab[i].isSung) || i == job.guestStartBlock }
-        allowed = allowed.filter { $0 >= (job.guestStartBlock ?? 0) }
+        var allowed = glab.indices.filter { i in (chorusOnly ? glab[i].isChorus : glab[i].isSung) || i == guestStart }
+        allowed = allowed.filter { $0 >= (guestStart ?? 0) }
         var out: [(Int, [Int])] = []
         var ptr = 0
         func take(_ n: Int, _ floor: Int) -> [Int] {
@@ -712,10 +961,10 @@ nonisolated enum MashupPlanner {
             if room <= 0 { k += 1; continue }
             let got = take(min(turnBlocks, room), last)
             if got.isEmpty { break }
-            out.append((k, got)); last = got[got.count - 1]; k += got.count + job.aTurn
+            out.append((k, got)); last = got[got.count - 1]; k += got.count + aTurn
         }
         let nf = lab.filter { $0 == .final }.count
-        if nf >= 2 && job.style == .layer {  // a switch pair ends on one record
+        if nf >= 2 && style == .layer {  // a switch pair ends on one record
             let want = max(1, nf / 3)
             var got = take(want, last)
             if got.isEmpty {  // hooks may come back, as long as they aren't the turn just heard
@@ -732,9 +981,9 @@ nonisolated enum MashupPlanner {
 
     /// A clip of `nsrc` source bars from bar `i`, rendered to exactly `target` output seconds. Python measures
     /// the stretched audio; this port reads the source envelope over the span each 10 ms output frame plays
-    /// (time-stretch keeps levels; pitch moves of ≤2 st barely move them). Measured against round 9's renders:
+    /// (time-stretch keeps levels; pitch moves of ≤2 st barely move them). Measured against the engine's renders:
     /// transcript-derived handoffs agree within 5 ms, activity-derived ("pause") ones within 40 ms, voice
-    /// gains within 0.45 dB.
+    /// gains within 0.65 dB (six pairs, Dec 2).
     struct StretchedClip {
         let srcStart: Double
         let clipRate: Double
@@ -962,7 +1211,7 @@ nonisolated enum MashupPlanner {
         for tr in turns {
             for d in 0..<tr.guestBlocks.count where tr.leadBlock + d < seq.count { seq[tr.leadBlock + d].singer = "guest" }
         }
-        // The other song underneath (BG below the front voice): under the last chorus, and early for twin voices.
+        // The other song underneath (BG below the front voice), under the last chorus. No early layer (rule 33).
         var layers: [MashupLayer] = []
         let used = Set(plan.flatMap(\.1))
         func background(_ at: Int, _ r: Int, _ pool: [Int], _ why: String) {
@@ -991,11 +1240,6 @@ nonisolated enum MashupPlanner {
             let fresh = all.filter { c in !(0..<r).contains { used.contains(c + $0) } }
             background(spots[0], r, fresh.isEmpty ? all : fresh, "under the last chorus")
         }
-        if job.earlyLayer, let fc = lab0.firstIndex(where: \.isChorus) {
-            let all = contiguous(guest.labels, 2)
-            let fresh = all.filter { c in !(0..<2).contains { used.contains(c + $0) } }
-            background(fc, 2, fresh.isEmpty ? all : fresh, "early, under the first chorus (twin voices)")
-        }
         // Peak moment, once (rule 21).
         var peak: MashupPeak? = nil
         let nearFinal = runs.contains { r in [fin - 1, fin].contains { r.0 <= $0 && $0 < r.1 } }
@@ -1018,23 +1262,69 @@ nonisolated enum MashupPlanner {
                                                        confidence: min(lead.sectionConfidence, guest.sectionConfidence)))
         }
         let P = teaser(ls, lead.barOf(0), per: lead.per, maxOutBars: introBars - 4)
-        let ending = endingDecision(ls, srcEnd: srcLead0 + 4 * Double(n) * bar * rateLead, rate: rateLead, bar: bar,
-                                    bodyEnd: Double(introBars + 4 * n) * bar, voiceDriven: options.voiceDrivenEnding)
+        let finalBlock = lab0[0..<n].firstIndex(of: .final)
+        let ending = endingDecision(EndingContext(
+            song: ls, sourceStart: srcLead0, sourceEnd: srcLead0 + 4 * Double(n) * bar * rateLead,
+            finalStart: finalBlock.map { ls.t(lead.barOf($0)) }, rate: rateLead, bar: bar,
+            bodyStart: T0, bodyEnd: Double(introBars + 4 * n) * bar, turnEnds: turns.map(\.plannedOut)),
+            voiceDriven: options.voiceDrivenEnding)
         let guestBars = plan.reduce(0) { $0 + 4 * $1.1.count }
         return MashupPlan(settings: job, barSeconds: bar, rates: [rateLead, rateGuest], blockCount: n, turns: turns, sections: seq,
-                          backgroundLayers: layers, peak: peak, ending: ending, teaserBars: P,
+                          backgroundLayers: layers, peak: peak, ending: ending, editPoints: editPoints(bar: bar, ending: ending), teaserBars: P,
                           guestShare: Double(guestBars) / Double(4 * n), guestLabels: guest.labels,
                           sectionConfidence: [lead.sectionConfidence, guest.sectionConfidence],
                           gridConfidence: [ls.gridConfidence, gs.gridConfidence])
     }
 
-    /// The ending (rules 12, 16, 25). If the record's own ending, with a line left to sing, comes within 4 bars,
-    /// it plays out; if we stop mid-song with a line left, the band fades and the line finishes; otherwise the
-    /// last line rings. The voice decides, not only the transcript: when no word is left but the lead's vocal
-    /// stem still sings past the stop, a line is left (round 9's fix for Whisper missing sustained last lines).
-    static func endingDecision(_ s: MashupSongAnalysis, srcEnd: Double, rate: Double, bar: Double, bodyEnd: Double,
-                               voiceDriven: Bool) -> MashupEnding {
-        let recEnd = s.duration
+    /// Microfade on each side of a hard, downbeat-aligned loop seam (rule 26).
+    static let seamSeconds = 0.005
+    /// A clip that follows the body overlaps the body's own fade-out by this long (rule 27).
+    static let joinSeconds = 0.03
+
+    /// The edit points this plan declares (rules 26, 27). The intro plays an 8-bar window twice and shows its last
+    /// 10 bars, so the seam lands 8 bars before the body; a play-out or a fade continues the record across the body's
+    /// end. A stop or a ring has nothing after the body.
+    static func editPoints(bar: Double, ending: MashupEnding) -> [MashupEditPoint] {
+        let seam = Double(introBars - 8) * bar
+        var out = [MashupEditPoint(kind: .loopSeam, time: seam, regionStart: seam - seamSeconds, regionEnd: seam + seamSeconds,
+                                   fadeSeconds: seamSeconds, curve: "quarter-sine microfade out, then in", rule: 26)]
+        if ending.mode == .playOut || ending.mode == .fade {
+            out.append(MashupEditPoint(kind: .bodyJoin, time: ending.bodyEnd, regionStart: ending.bodyEnd - joinSeconds,
+                                       regionEnd: ending.bodyEnd, fadeSeconds: joinSeconds,
+                                       curve: "equal-power crossfade (sine in over cosine out) with real overlap", rule: 27))
+        }
+        return out
+    }
+
+    /// What the ending decision reads from the plan.
+    struct EndingContext: Sendable {
+        var song: MashupSongAnalysis
+        /// Lead source seconds where the body starts and where the planned body stops.
+        var sourceStart: Double
+        var sourceEnd: Double
+        /// Lead source seconds where the first final-chorus block of the kept body starts (nil without one).
+        var finalStart: Double?
+        /// Lead source seconds per output second, and the output bar.
+        var rate: Double
+        var bar: Double
+        /// Output seconds where the body starts and ends.
+        var bodyStart: Double
+        var bodyEnd: Double
+        /// Output seconds where each second-song turn ends.
+        var turnEnds: [Double]
+    }
+
+    /// The ending, in the engine's order.
+    ///  1. Rule 34: the lead record goes silent (every stem under −50 dB for 0.6 s or more) after its last chorus
+    ///     has begun, its singer is not in front again (under 2 s within 10 dB of the voice's loud level), and no
+    ///     second-song turn runs within a bar of the cut: the track ends in the middle of that silence.
+    ///  2. Rules 12, 25: a line is left (a transcribed word, or the vocal stem still singing past the stop) and the
+    ///     record's own ending is within 4 bars: it plays out.
+    ///  3. Rules 16, 28: a line is left and the record runs on: the band fades over 4 bars and the line in progress
+    ///     finishes if it ends within two bars; otherwise the voice fades with the band.
+    ///  4. Otherwise the last line rings.
+    static func endingDecision(_ c: EndingContext, voiceDriven: Bool = true) -> MashupEnding {
+        let s = c.song, srcEnd = c.sourceEnd, recEnd = s.duration
         var left = wordSpans(s).contains { $0.0 >= srcEnd - 0.05 }
         var byVoice = false
         var voiceConf = 0.0
@@ -1049,24 +1339,69 @@ nonisolated enum MashupPlanner {
             }
         }
         let transcriptConf = s.lyricCoverage ?? 0.5
-        if left && (recEnd - srcEnd) / rate <= 4 * bar {
-            return MashupEnding(mode: .playOut, sourceEnd: srcEnd, recordEnd: recEnd, bodyEnd: bodyEnd,
-                                outputEnd: bodyEnd + (recEnd - srcEnd) / rate, voiceDriven: byVoice,
-                                note: MashupDecisionNote(reason: "the record's own ending is \(fmt((recEnd - srcEnd) / rate)) s away (≤ 4 bars) and "
-                                    + (byVoice ? "the vocal stem still sings past the stop (no transcribed word left)" : "a transcribed line is left"),
-                                                         confidence: byVoice ? voiceConf : transcriptConf))
+        var ending = MashupEnding(mode: .ring, sourceEnd: srcEnd, recordEnd: recEnd, bodyEnd: c.bodyEnd, outputEnd: c.bodyEnd,
+                                  voiceDriven: false, voiceFades: false, sungEndSource: nil, recordStop: nil, inFrontAfter: nil,
+                                  cutTime: nil, fadeStart: nil, fadeSeconds: nil,
+                                  note: MashupDecisionNote(reason: "", confidence: transcriptConf))
+        // 1. The record's own stop (rule 34).
+        var stopNote = s.recordLevel == nil ? "; no whole-record level was measured, so a stop of the record itself (rule 34) was not checked" : ""
+        if let f = c.finalStart, let span = recordStop(s, from: f, to: srcEnd) {
+            let front = inFrontAfter(s, span.end)
+            ending.recordStop = [span.start, span.end]
+            ending.inFrontAfter = front
+            let cut = c.bodyStart + ((span.start + span.end) / 2 - c.sourceStart) / c.rate
+            if front >= 2.0 {
+                stopNote = "; the record pauses at \(fmt(span.start))–\(fmt(span.end)) s but its singer is in front \(fmt(front)) s after it: not an ending"
+            } else if c.turnEnds.contains(where: { $0 > cut - c.bar }) {
+                stopNote = "; the record stops at \(fmt(span.start))–\(fmt(span.end)) s but a second-song turn is still running"
+            } else {
+                ending.mode = .stop
+                ending.outputEnd = cut
+                ending.cutTime = cut
+                ending.fadeStart = cut - 0.1
+                ending.fadeSeconds = 0.1
+                ending.note = MashupDecisionNote(
+                    reason: "the record stops dead at \(fmt(span.start))–\(fmt(span.end)) s after its last chorus has begun and its singer is in front only \(fmt(front)) s after: the track ends in the middle of that silence",
+                    confidence: max(0, min(1, (2.0 - front) / 2.0)))  // how far under the 2 s limit the singer stays
+                return ending
+            }
+        }
+        if left && (recEnd - srcEnd) / c.rate <= 4 * c.bar {
+            ending.mode = .playOut
+            ending.voiceDriven = byVoice
+            ending.outputEnd = c.bodyEnd + (recEnd - srcEnd) / c.rate
+            ending.note = MashupDecisionNote(
+                reason: "the record's own ending is \(fmt((recEnd - srcEnd) / c.rate)) s away (≤ 4 bars) and "
+                    + (byVoice ? "the vocal stem still sings past the stop (no transcribed word left)" : "a transcribed line is left") + stopNote,
+                confidence: byVoice ? voiceConf : transcriptConf)
+            return ending
         }
         if left {
-            let end = lineThrough(s, srcEnd, maxS: 2 * bar * rate)
-            return MashupEnding(mode: .fade, sourceEnd: srcEnd, recordEnd: recEnd, bodyEnd: bodyEnd,
-                                outputEnd: bodyEnd + (end - srcEnd) / rate, voiceDriven: byVoice,
-                                note: MashupDecisionNote(reason: "stopping mid-song: the band fades over \(Int(fadeBars)) bars and the line in progress finishes"
-                                    + (byVoice ? " (the vocal stem, not the transcript, says a line is in progress)" : ""),
-                                                         confidence: byVoice ? voiceConf : transcriptConf))
+            ending.mode = .fade
+            ending.voiceDriven = byVoice
+            switch lineThrough(s, srcEnd, maxS: 2 * c.bar * c.rate) {
+            case .ends(let e):
+                ending.sungEndSource = e
+                ending.outputEnd = c.bodyEnd + (e - srcEnd) / c.rate
+                ending.note = MashupDecisionNote(
+                    reason: (e > srcEnd ? "stopping mid-song: the line in progress finishes \(fmt(e - srcEnd)) s past the stop, then the band fades over 4 bars"
+                                        : "stopping mid-song with nobody singing at the stop: the band fades over 4 bars")
+                        + (byVoice ? " (the vocal stem, not the transcript, says a line is in progress)" : "") + stopNote,
+                    confidence: byVoice ? voiceConf : transcriptConf)
+            case .voiceFades:
+                ending.voiceFades = true
+                ending.fadeStart = c.bodyEnd - c.bar
+                ending.fadeSeconds = fadeBars * c.bar
+                ending.note = MashupDecisionNote(
+                    reason: "stopping mid-song with the singer mid-line and no line end or breath within two bars: the voice fades out with the band over 4 bars from one bar before the stop, never cut" + stopNote,
+                    confidence: byVoice ? voiceConf : transcriptConf)
+            }
+            return ending
         }
-        return MashupEnding(mode: .ring, sourceEnd: srcEnd, recordEnd: recEnd, bodyEnd: bodyEnd, outputEnd: bodyEnd, voiceDriven: false,
-                            note: MashupDecisionNote(reason: voiceDriven ? "no word left and the vocal stem is silent past the stop: the last line rings"
-                                                                          : "no transcribed word left: the last line rings (transcript-only ending)",
-                                                     confidence: transcriptConf))
+        ending.note = MashupDecisionNote(
+            reason: (voiceDriven ? "no word left and the vocal stem is silent past the stop: the last line rings"
+                                 : "no transcribed word left: the last line rings (transcript-only ending)") + stopNote,
+            confidence: transcriptConf)
+        return ending
     }
 }

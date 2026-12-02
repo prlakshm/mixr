@@ -3,7 +3,7 @@ import Foundation
 // MARK: - Mashup analysis inputs
 //
 // What the two-song mashup planner (MashupPlanner.swift) reads about each song. These are the
-// measurements the round-9 Python engine (portfolio-engine/work/round9) plans from, kept Codable so a
+// measurements the Python engine (portfolio-engine/work/auto1) plans from, kept Codable so a
 // Python sidecar or a future on-device analyzer can feed them:
 //
 //   * a constant-tempo bar grid with its confidence, and per-bar stem levels, sung-word counts,
@@ -13,6 +13,7 @@ import Foundation
 //   * fine chroma at 8 steps per bar (vocals, harmony, vocal weight) for the key-consonance score;
 //   * a 10 ms vocal level envelope (mono dB, stereo power, K-weighted power) for phrase gaps, voice
 //     levels and the voice-driven ending;
+//   * a 10 ms level envelope of the whole record (all four stems summed) for the record's own full stops;
 //   * a vocal timbre summary (MFCC mean/std over the chorus vocals) for "same kind of voice".
 //
 // Every field is a real audio measurement; the planner never seeds or guesses them. Where an input is
@@ -144,6 +145,14 @@ nonisolated struct MashupVocalEnvelope: Codable, Sendable {
     var samplePeakRefDb: Double
 }
 
+/// A 10 ms level envelope of the whole record: 10·log10(mean square) of the four stems' mono signals summed.
+/// The ending rule reads it to find a record's own full stop (every stem under −50 dB together).
+nonisolated struct MashupLevelEnvelope: Codable, Sendable {
+    var hop: Double
+    var frames: Int
+    var powerDb: MashupPackedDecibels
+}
+
 nonisolated struct MashupVocalTimbre: Codable, Sendable {
     var mean: [Double]
     var std: [Double]
@@ -179,6 +188,8 @@ nonisolated struct MashupSongAnalysis: Codable, Sendable {
     var wordEndsLine: [Bool]
     var fineChroma: MashupFineChroma
     var vocalEnvelope: MashupVocalEnvelope
+    /// Whole-record level (rule 34). Without it the planner cannot see a record's own stop and says so.
+    var recordLevel: MashupLevelEnvelope?
     var vocalTimbre: MashupVocalTimbre?
 
     /// Start of source bar `i`; past the end the grid continues at the fitted bar length.

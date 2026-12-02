@@ -1,57 +1,61 @@
 {
- "schema": 1,
- "name": "cut-x-stupid",
+ "schema": 2,
+ "name": "levitating-x-watermelon-sugar",
  "songs": [
-  "cut-to-the-feeling",
-  "olivia-stupid-song"
+  "levitating",
+  "watermelon-sugar---harry-styles"
  ],
- "pinnedInPython": true,
- "round9": {
+ "python": {
   "style": "layer",
   "plan": [
    [
-    6,
+    4,
     [
-     5,
-     6,
-     7,
-     8
+     2,
+     3,
+     4,
+     5
+    ]
+   ],
+   [
+    9,
+    [
+     6
     ]
    ],
    [
     11,
     [
-     14,
-     15,
-     16
+     9,
+     10,
+     11
     ]
    ],
    [
     15,
     [
-     18,
-     19
+     14,
+     15
     ]
    ],
    [
-    21,
+    20,
     [
-     24,
-     25
+     3
     ]
    ]
   ],
-  "semis": -2,
+  "semis": -1,
   "lead_semis": 0,
-  "lead": "Cut To The Feeling",
-  "guest": "olivia-stupid-song",
-  "bpm": 124,
-  "bar": 1.935483870967742,
+  "lead": "Levitating",
+  "guest": "Watermelon Sugar - Harry Styles",
+  "bpm": 99,
+  "bar": 2.4242424242424243,
   "rates": [
-   1.078,
-   0.969
+   0.961,
+   1.037
   ],
-  "guest_share": 0.458,
+  "guest_share": 0.5,
   "sections": [
    {
     "label": "verse",
@@ -64,27 +68,29 @@
     "bars": 4
    },
    {
-    "label": "verse",
+    "label": "pre",
     "start": 18,
     "bars": 4
    },
    {
-    "label": "pre",
+    "label": "chorus",
     "start": 22,
     "bars": 4
    },
    {
     "label": "chorus",
     "start": 26,
-    "bars": 4
+    "bars": 4,
+    "singer": "guest"
    },
    {
-    "label": "chorus",
+    "label": "drive",
     "start": 30,
-    "bars": 4
+    "bars": 4,
+    "singer": "guest"
    },
    {
-    "label": "chorus",
+    "label": "drive",
     "start": 34,
     "bars": 4,
     "singer": "guest"
@@ -96,10 +102,9 @@
     "singer": "guest"
    },
    {
-    "label": "drive",
+    "label": "verse2",
     "start": 42,
-    "bars": 4,
-    "singer": "guest"
+    "bars": 4
    },
    {
     "label": "drive",
@@ -108,7 +113,7 @@
     "singer": "guest"
    },
    {
-    "label": "pre",
+    "label": "chorus",
     "start": 50,
     "bars": 4
    },
@@ -131,7 +136,7 @@
     "singer": "guest"
    },
    {
-    "label": "chorus",
+    "label": "verse2",
     "start": 66,
     "bars": 4
    },
@@ -148,82 +153,67 @@
     "singer": "guest"
    },
    {
-    "label": "pre",
+    "label": "verse2",
     "start": 78,
     "bars": 4
    },
    {
-    "label": "final",
+    "label": "pre",
     "start": 82,
     "bars": 4
    },
    {
     "label": "final",
     "start": 86,
-    "bars": 4,
-    "layer": "guest"
+    "bars": 4
    },
    {
     "label": "final",
     "start": 90,
     "bars": 4,
-    "layer": "guest"
+    "singer": "guest"
    },
    {
-    "label": "final",
+    "label": "verse2",
     "start": 94,
-    "bars": 4,
-    "singer": "guest"
-   },
-   {
-    "label": "final",
-    "start": 98,
-    "bars": 4,
-    "singer": "guest"
-   },
-   {
-    "label": "final",
-    "start": 102,
     "bars": 4
    }
   ],
   "clashes": [
    {
-    "lead_block": 6,
-    "guest_block": 5,
+    "lead_block": 4,
+    "guest_block": 2,
     "blocks": 4,
-    "consonance": 0.279,
-    "sour": 0.161
+    "consonance": 0.237,
+    "sour": 0.125
+   },
+   {
+    "lead_block": 9,
+    "guest_block": 6,
+    "blocks": 1,
+    "consonance": 0.255,
+    "sour": 0.125
    },
    {
     "lead_block": 11,
-    "guest_block": 14,
+    "guest_block": 9,
     "blocks": 3,
-    "consonance": 0.266,
-    "sour": 0.169
+    "consonance": 0.263,
+    "sour": 0.125
    },
    {
     "lead_block": 15,
-    "guest_block": 18,
+    "guest_block": 14,
     "blocks": 2,
-    "consonance": 0.203,
-    "sour": 0.128
+    "consonance": 0.267,
+    "sour": 0.103
    },
    {
-    "lead_block": 21,
-    "guest_block": 24,
-    "blocks": 2,
-    "consonance": 0.253,
-    "sour": 0.175
-   },
-   {
-    "lead_block": 19,
-    "guest_block": 15,
-    "blocks": 2,
-    "consonance": 0.268,
-    "sour": 0.157,
-    "layer": true,
-    "lag_ms": 0
+    "lead_block": 20,
+    "guest_block": 3,
+    "blocks": 1,
+    "consonance": 0.286,
+    "sour": 0.0
    }
   ],
   "conf": [
@@ -232,49 +222,39 @@
   ],
   "grid": [
    0.999999999999998,
-   0.9999999999999953
+   0.9999999999999976
   ],
   "guest_labels": [
    "verse",
    "verse",
-   "verse",
-   "verse",
-   "verse",
    "pre",
    "chorus",
    "chorus",
    "chorus",
    "verse2",
    "break",
-   "verse2",
-   "verse2",
-   "pre",
-   "chorus",
-   "chorus",
-   "chorus",
-   "bridge",
-   "chorus",
-   "chorus",
    "break",
    "verse2",
-   "verse2",
-   "pre",
    "final",
-   "final"
+   "final",
+   "break",
+   "break",
+   "verse2",
+   "verse2"
   ],
   "approved_layout": false,
   "report": {
    "turns": [
     {
-     "block": 6,
+     "block": 4,
      "blocks": [
-      5,
-      6,
-      7,
-      8
+      2,
+      3,
+      4,
+      5
      ],
-     "t_in": 65.37,
-     "t_out": 98.0,
+     "t_in": 63.5,
+     "t_out": 102.72,
      "why": [
       "line",
       "line"
@@ -282,34 +262,33 @@
      "lag_ms": 0,
      "phase_ms": null,
      "phase_conf": null,
-     "gain_db": 0.6
+     "gain_db": -1.6
+    },
+    {
+     "block": 9,
+     "blocks": [
+      6
+     ],
+     "t_in": 111.99,
+     "t_out": 121.56,
+     "why": [
+      "line",
+      "line"
+     ],
+     "lag_ms": 0,
+     "phase_ms": null,
+     "phase_conf": null,
+     "gain_db": -1.7
     },
     {
      "block": 11,
      "blocks": [
-      14,
-      15,
-      16
+      9,
+      10,
+      11
      ],
-     "t_in": 104.62,
-     "t_out": 126.29,
-     "why": [
-      "hook",
-      "line"
-     ],
-     "lag_ms": 0,
-     "phase_ms": null,
-     "phase_conf": null,
-     "gain_db": -1.4
-    },
-    {
-     "block": 15,
-     "blocks": [
-      18,
-      19
-     ],
-     "t_in": 135.35,
-     "t_out": 151.51,
+     "t_in": 131.38,
+     "t_out": 160.35,
      "why": [
       "line",
       "line"
@@ -317,16 +296,32 @@
      "lag_ms": 0,
      "phase_ms": null,
      "phase_conf": null,
-     "gain_db": 0.4
+     "gain_db": -1.3
     },
     {
-     "block": 21,
+     "block": 15,
      "blocks": [
-      24,
-      25
+      14,
+      15
      ],
-     "t_in": 182.14,
-     "t_out": 200.0,
+     "t_in": 169.39,
+     "t_out": 189.08,
+     "why": [
+      "line",
+      "line"
+     ],
+     "lag_ms": 0,
+     "phase_ms": null,
+     "phase_conf": null,
+     "gain_db": -1.5
+    },
+    {
+     "block": 20,
+     "blocks": [
+      3
+     ],
+     "t_in": 218.23,
+     "t_out": 228.96,
      "why": [
       "line",
       "hook"
@@ -334,77 +329,109 @@
      "lag_ms": 0,
      "phase_ms": null,
      "phase_conf": null,
-     "gain_db": -1.8
+     "gain_db": -2.3
     }
    ],
    "teaser_bars": 0,
-   "zero_ms": -67,
+   "zero_ms": -49,
    "lead_rel_ms": 0,
-   "lead_phase_conf": 1.19,
+   "lead_phase_conf": 1.13,
    "answers": [],
    "peak": null,
    "end_src": [
-    201.82,
-    205.73
+    205.6,
+    230.12
    ],
-   "ending": "play_out",
-   "last_word": 208.79
+   "ending": "stop",
+   "voice_fades": false,
+   "last_word": 232.98
+  },
+  "auto": {
+   "key_fit": 0.256,
+   "key_sour": 0.11,
+   "climax_db": [
+    0.8,
+    -2.1
+   ],
+   "chorus_blocks": [
+    8,
+    5
+   ],
+   "tempos": [
+    103.0,
+    95.5
+   ],
+   "stretch": 0.039,
+   "switch_because": null,
+   "lead_because": "more chorus",
+   "tempo_because": "meet in the middle",
+   "key_because": "same key",
+   "weak_match": [],
+   "a_turn": 1,
+   "chorus_only": false,
+   "early_layer": false,
+   "b_start": 2
+  },
+  "ending_measures": {
+   "final_block": 19,
+   "record_stop": [
+    201.64208367822692,
+    202.69208367822694
+   ],
+   "in_front_after": 0.62,
+   "t_cut": 234.00018322615813,
+   "line_through": 205.69387813195416,
+   "last_voice": 221.82
   }
  },
- "pythonAuto": {
+ "approved": {
   "style": "layer",
   "plan": [
    [
-    8,
+    4,
     [
-     3,
      4,
      5,
-     6
+     6,
+     7
+    ]
+   ],
+   [
+    9,
+    [
+     10
+    ]
+   ],
+   [
+    11,
+    [
+     12
     ]
    ],
    [
     13,
     [
-     11,
-     12,
-     13,
-     14
+     15
     ]
    ],
    [
-    18,
+    20,
     [
-     18,
-     19,
-     20,
-     21
-    ]
-   ],
-   [
-    23,
-    [
-     22
-    ]
-   ],
-   [
-    25,
-    [
-     23
+     5
     ]
    ]
   ],
-  "semis": 0,
+  "semis": -1,
   "lead_semis": 0,
-  "lead": "olivia-stupid-song",
-  "guest": "Cut To The Feeling",
-  "bpm": 121,
-  "bar": 1.9834710743801653,
+  "lead": "Levitating",
+  "guest": "Watermelon Sugar - Harry Styles",
+  "bpm": 99,
+  "bar": 2.4242424242424243,
   "rates": [
-   0.946,
-   1.052
+   0.961,
+   1.037
   ],
-  "guest_share": 0.538,
+  "guest_share": 0.364,
   "sections": [
    {
     "label": "verse",
@@ -417,40 +444,43 @@
     "bars": 4
    },
    {
-    "label": "verse",
+    "label": "pre",
     "start": 18,
     "bars": 4
    },
    {
-    "label": "verse",
+    "label": "chorus",
     "start": 22,
     "bars": 4
    },
    {
-    "label": "verse",
+    "label": "chorus",
     "start": 26,
-    "bars": 4
-   },
-   {
-    "label": "pre",
-    "start": 30,
-    "bars": 4
-   },
-   {
-    "label": "chorus",
-    "start": 34,
-    "bars": 4
-   },
-   {
-    "label": "chorus",
-    "start": 38,
-    "bars": 4
-   },
-   {
-    "label": "chorus",
-    "start": 42,
     "bars": 4,
     "singer": "guest"
+   },
+   {
+    "label": "drive",
+    "start": 30,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "drive",
+    "start": 34,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "drive",
+    "start": 38,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "verse2",
+    "start": 42,
+    "bars": 4
    },
    {
     "label": "drive",
@@ -459,201 +489,194 @@
     "singer": "guest"
    },
    {
-    "label": "drive",
+    "label": "chorus",
     "start": 50,
-    "bars": 4,
-    "singer": "guest"
+    "bars": 4
    },
    {
-    "label": "drive",
+    "label": "chorus",
     "start": 54,
     "bars": 4,
     "singer": "guest"
    },
    {
-    "label": "verse2",
+    "label": "chorus",
     "start": 58,
     "bars": 4
    },
    {
-    "label": "drive",
+    "label": "chorus",
     "start": 62,
     "bars": 4,
     "singer": "guest"
    },
    {
-    "label": "chorus",
+    "label": "verse2",
     "start": 66,
-    "bars": 4,
-    "singer": "guest"
+    "bars": 4
    },
    {
-    "label": "chorus",
+    "label": "verse2",
     "start": 70,
-    "bars": 4,
-    "singer": "guest"
+    "bars": 4
    },
    {
-    "label": "chorus",
+    "label": "verse2",
     "start": 74,
-    "bars": 4,
-    "singer": "guest"
+    "bars": 4
    },
    {
-    "label": "bridge",
+    "label": "verse2",
     "start": 78,
     "bars": 4
    },
    {
-    "label": "chorus",
+    "label": "pre",
     "start": 82,
-    "bars": 4,
-    "singer": "guest"
+    "bars": 4
    },
    {
-    "label": "chorus",
+    "label": "final",
     "start": 86,
-    "bars": 4,
-    "singer": "guest"
+    "bars": 4
    },
    {
-    "label": "drive",
+    "label": "final",
     "start": 90,
     "bars": 4,
     "singer": "guest"
    },
    {
-    "label": "drive",
-    "start": 94,
-    "bars": 4,
-    "singer": "guest"
-   },
-   {
     "label": "verse2",
-    "start": 98,
+    "start": 94,
     "bars": 4
-   },
-   {
-    "label": "drive",
-    "start": 102,
-    "bars": 4,
-    "singer": "guest"
-   },
-   {
-    "label": "final",
-    "start": 106,
-    "bars": 4
-   },
-   {
-    "label": "final",
-    "start": 110,
-    "bars": 4,
-    "singer": "guest"
    }
   ],
   "clashes": [
    {
-    "lead_block": 8,
-    "guest_block": 3,
+    "lead_block": 4,
+    "guest_block": 4,
     "blocks": 4,
-    "consonance": 0.284,
-    "sour": 0.023
+    "consonance": 0.241,
+    "sour": 0.099
    },
    {
-    "lead_block": 13,
-    "guest_block": 11,
-    "blocks": 4,
-    "consonance": 0.278,
-    "sour": 0.08
-   },
-   {
-    "lead_block": 18,
-    "guest_block": 18,
-    "blocks": 4,
-    "consonance": 0.264,
-    "sour": 0.028
-   },
-   {
-    "lead_block": 23,
-    "guest_block": 22,
+    "lead_block": 9,
+    "guest_block": 10,
     "blocks": 1,
-    "consonance": 0.277,
+    "consonance": 0.233,
     "sour": 0.2
    },
    {
-    "lead_block": 25,
-    "guest_block": 23,
+    "lead_block": 11,
+    "guest_block": 12,
     "blocks": 1,
-    "consonance": 0.335,
+    "consonance": 0.233,
+    "sour": 0.038
+   },
+   {
+    "lead_block": 13,
+    "guest_block": 15,
+    "blocks": 1,
+    "consonance": 0.28,
+    "sour": 0.0
+   },
+   {
+    "lead_block": 20,
+    "guest_block": 5,
+    "blocks": 1,
+    "consonance": 0.252,
     "sour": 0.0
    }
   ],
   "conf": [
-   1.0,
+   0.5,
    0.5
   ],
   "grid": [
-   0.9999999999999953,
-   0.999999999999998
+   0.999999999999998,
+   0.9999999999999976
   ],
   "guest_labels": [
    "verse",
    "verse",
    "verse",
-   "pre",
-   "chorus",
-   "chorus",
-   "chorus",
-   "verse2",
-   "verse2",
-   "verse2",
-   "pre",
-   "chorus",
-   "chorus",
-   "chorus",
-   "chorus",
-   "verse2",
-   "verse2",
+   "verse",
    "pre",
    "final",
    "final",
    "final",
-   "final",
-   "final",
-   "final"
+   "break",
+   "break",
+   "verse2",
+   "break",
+   "verse2",
+   "break",
+   "break",
+   "verse2",
+   "tail"
   ],
-  "approved_layout": false,
+  "approved_layout": true,
   "report": {
    "turns": [
     {
-     "block": 8,
+     "block": 4,
      "blocks": [
-      3,
       4,
       5,
-      6
+      6,
+      7
      ],
-     "t_in": 85.77,
-     "t_out": 114.7,
+     "t_in": 63.5,
+     "t_out": 99.66,
      "why": [
-      "hook",
+      "line",
       "line"
      ],
      "lag_ms": 0,
      "phase_ms": null,
      "phase_conf": null,
-     "gain_db": 1.1
+     "gain_db": -1.8
+    },
+    {
+     "block": 9,
+     "blocks": [
+      10
+     ],
+     "t_in": 111.99,
+     "t_out": 119.68,
+     "why": [
+      "line",
+      "pause"
+     ],
+     "lag_ms": 0,
+     "phase_ms": null,
+     "phase_conf": null,
+     "gain_db": 0.8
+    },
+    {
+     "block": 11,
+     "blocks": [
+      12
+     ],
+     "t_in": 131.38,
+     "t_out": 138.48,
+     "why": [
+      "line",
+      "line"
+     ],
+     "lag_ms": 0,
+     "phase_ms": null,
+     "phase_conf": null,
+     "gain_db": -2.5
     },
     {
      "block": 13,
      "blocks": [
-      11,
-      12,
-      13,
-      14
+      15
      ],
-     "t_in": 124.33,
-     "t_out": 154.57,
+     "t_in": 150.33,
+     "t_out": 160.99,
      "why": [
       "line",
       "line"
@@ -661,18 +684,15 @@
      "lag_ms": 0,
      "phase_ms": null,
      "phase_conf": null,
-     "gain_db": 1.1
+     "gain_db": -1.0
     },
     {
-     "block": 18,
+     "block": 20,
      "blocks": [
-      18,
-      19,
-      20,
-      21
+      5
      ],
-     "t_in": 162.3,
-     "t_out": 194.37,
+     "t_in": 218.23,
+     "t_out": 229.42,
      "why": [
       "line",
       "line"
@@ -680,75 +700,22 @@
      "lag_ms": 0,
      "phase_ms": null,
      "phase_conf": null,
-     "gain_db": 0.1
-    },
-    {
-     "block": 23,
-     "blocks": [
-      22
-     ],
-     "t_in": 201.87,
-     "t_out": 209.66,
-     "why": [
-      "line",
-      "line"
-     ],
-     "lag_ms": 0,
-     "phase_ms": null,
-     "phase_conf": null,
-     "gain_db": 0.3
-    },
-    {
-     "block": 25,
-     "blocks": [
-      23
-     ],
-     "t_in": 218.69,
-     "t_out": 226.23,
-     "why": [
-      "line",
-      "line"
-     ],
-     "lag_ms": 0,
-     "phase_ms": null,
-     "phase_conf": null,
-     "gain_db": -0.0
+     "gain_db": -1.0
     }
    ],
    "teaser_bars": 0,
-   "zero_ms": -67,
+   "zero_ms": -49,
    "lead_rel_ms": 0,
-   "lead_phase_conf": 2.01,
+   "lead_phase_conf": 1.13,
    "answers": [],
    "peak": null,
    "end_src": [
-    201.63,
-    209.68
+    205.6,
+    230.12
    ],
    "ending": "fade",
-   "last_word": 228.73
-  },
-  "auto": {
-   "key_fit": 0.289,
-   "key_sour": 0.073,
-   "climax_db": [
-    4.1,
-    0.1
-   ],
-   "tempos": [
-    128.0,
-    115.0
-   ],
-   "words_per_s": [
-    2.76,
-    2.56
-   ],
-   "stretch": 0.055,
-   "switch_because": null,
-   "a_turn": 1,
-   "chorus_only": true,
-   "early_layer": false,
-   "b_start": 3
+   "last_word": 242.56
   }
- }
+ },
+ "approvedOnOtherAnalysis": true
 }
