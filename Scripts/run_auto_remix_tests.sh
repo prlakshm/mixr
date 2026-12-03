@@ -8,6 +8,7 @@
 #   Scripts/run_auto_remix_tests.sh dj         # measured-structure DJ quality gates
 #   Scripts/run_auto_remix_tests.sh mashup     # two-song mashup planner vs the Python automatic path (auto1)
 #   Scripts/run_auto_remix_tests.sh gate       # rendered-PCM quality gate + Swift/Python parity
+#   Scripts/run_auto_remix_tests.sh stretch    # time-stretcher (vendored Signalsmith) vs its reference tool; macOS only
 #
 # MIXR_GATE_FIXTURE_DIR=<dir> with `gate` also writes the synthetic fixtures
 # as WAV for Scripts/render_gate_parity.py (the Python oracle).
@@ -61,19 +62,50 @@ MASHUP_SOURCES=(
   "$ROOT/Mixr/Models/MashupPlanner.swift"
 )
 
-# compile_and_run <test file> <binary> <source>...
+# Time-stretcher: the Swift API over the vendored Signalsmith Stretch. The C++ shim is compiled here the way the
+# app compiles it (never -ffast-math; the shim refuses it), and Swift sees it through the app's bridging header.
+SIGNALSMITH_DIR="$ROOT/Mixr/ThirdParty/Signalsmith"
+BRIDGING_HEADER="$ROOT/Mixr/Mixr-Bridging-Header.h"
+STRETCH_SOURCES=(
+  "$ROOT/Mixr/Models/MashupStretcher.swift"
+)
+
+has_accelerate() {
+  [[ "$(uname -s)" == "Darwin" ]] && command -v xcrun >/dev/null 2>&1
+}
+
+# build_stretch_shim: compiles the shim and sets STRETCH_FLAGS, the extra swiftc arguments that link it.
+# MIXR_SHIM_OPT picks the C++ optimisation level (default -O2; the app's Debug configuration compiles at -O0).
+build_stretch_shim() {
+  local object="$BIN_DIR/mixr_signalsmith_shim.o"
+  echo "Compiling MixrSignalsmithShim.cpp…"
+  xcrun clang++ -std=gnu++20 "${MIXR_SHIM_OPT:--O2}" -c "$SIGNALSMITH_DIR/MixrSignalsmithShim.cpp" -o "$object"
+  STRETCH_FLAGS=(-import-objc-header "$BRIDGING_HEADER" "$object" -lc++ -framework Accelerate)
+}
+
+# build_stretch_reference_tool: the Python prototype's stretcher CLI, built from the same vendored headers.
+build_stretch_reference_tool() {
+  STRETCH_REFERENCE_TOOL="$BIN_DIR/mixr_ss_stretch_reference"
+  echo "Compiling ss_stretch_reference.cpp…"
+  xcrun clang++ -std=c++17 -O2 -DSIGNALSMITH_USE_ACCELERATE -I "$SIGNALSMITH_DIR" \
+    "$ROOT/DevTests/Support/ss_stretch_reference.cpp" -framework Accelerate -o "$STRETCH_REFERENCE_TOOL"
+}
+
+# compile_and_run <test file> <binary> <source or swiftc argument>...
 # Compiles exactly the given sources plus the test file as main.swift.
 compile_and_run() {
   local test_file="$1" out="$2"
   shift 2
-  # Top-level statements require a single main file.
-  local main="$ROOT/main.swift"
+  # Top-level statements require a single file named main.swift. Each run gets its own copy in a private
+  # folder, so two harness runs can go at once without clobbering each other's main file.
+  MAIN_DIR="$(mktemp -d "$BIN_DIR/mixr-harness-main.XXXXXX")"
+  trap 'rm -rf "$MAIN_DIR"' EXIT
+  local main="$MAIN_DIR/main.swift"
   cp "$test_file" "$main"
-  trap 'rm -f "$ROOT/main.swift"' EXIT
 
   echo "Compiling $(basename "$test_file")…"
   "${SWIFTC[@]}" -O "$@" "$main" -o "$out"
-  rm -f "$main"
+  rm -rf "$MAIN_DIR"
 
   echo "Running…"
   "$out"
@@ -116,4 +148,16 @@ if [[ "$WHICH" == "gate" || "$WHICH" == "all" ]]; then
   run_harness "$ROOT/DevTests/AutoRenderQualityGateTests.swift" "$BIN_DIR"/mixr_auto_gate_tests \
     "$ROOT/DevTests/AutoRenderGateFixtures.swift" \
     "$ROOT/DevTests/AutoRenderGateParityReference.swift"
+fi
+
+if [[ "$WHICH" == "stretch" || "$WHICH" == "all" ]]; then
+  if has_accelerate; then
+    build_stretch_shim
+    build_stretch_reference_tool
+    MIXR_STRETCH_REFERENCE_TOOL="$STRETCH_REFERENCE_TOOL" \
+      run_standalone_harness "$ROOT/DevTests/MashupStretcherTests.swift" "$BIN_DIR"/mixr_mashup_stretcher_tests \
+      "${STRETCH_FLAGS[@]}" "${STRETCH_SOURCES[@]}"
+  else
+    echo "Skipping the stretcher harness: it needs Accelerate (macOS)."
+  fi
 fi
