@@ -9,6 +9,7 @@
 #   Scripts/run_auto_remix_tests.sh mashup     # two-song mashup planner vs the Python automatic path (auto1)
 #   Scripts/run_auto_remix_tests.sh gate       # rendered-PCM quality gate + Swift/Python parity
 #   Scripts/run_auto_remix_tests.sh stretch    # time-stretcher (vendored Signalsmith) vs its reference tool; macOS only
+#   Scripts/run_auto_remix_tests.sh mashuprender  # rendered-PCM tests of the mashup renderer on synthetic songs; macOS only
 #
 # MIXR_GATE_FIXTURE_DIR=<dir> with `gate` also writes the synthetic fixtures
 # as WAV for Scripts/render_gate_parity.py (the Python oracle).
@@ -68,6 +69,19 @@ SIGNALSMITH_DIR="$ROOT/Mixr/ThirdParty/Signalsmith"
 BRIDGING_HEADER="$ROOT/Mixr/Mixr-Bridging-Header.h"
 STRETCH_SOURCES=(
   "$ROOT/Mixr/Models/MashupStretcher.swift"
+)
+
+# Offline mashup renderer: the planner, the stretcher, the automation model, the DSP and the glitch checks.
+# Its harness also uses the shared sources (the gate's meters, the quality gate, the diagnostics).
+MASHUP_RENDER_SOURCES=(
+  "${MASHUP_SOURCES[@]}"
+  "${STRETCH_SOURCES[@]}"
+  "$ROOT/Mixr/Models/MashupAutomation.swift"
+  "$ROOT/Mixr/Models/MashupRenderDSP.swift"
+  "$ROOT/Mixr/Models/MashupRenderer.swift"
+  "$ROOT/Mixr/Models/MashupRenderChecks.swift"
+  "$ROOT/DevTests/MashupRenderFixtures.swift"
+  "$ROOT/DevTests/Support/MashupWAV.swift"
 )
 
 has_accelerate() {
@@ -159,5 +173,16 @@ if [[ "$WHICH" == "stretch" || "$WHICH" == "all" ]]; then
       "${STRETCH_FLAGS[@]}" "${STRETCH_SOURCES[@]}"
   else
     echo "Skipping the stretcher harness: it needs Accelerate (macOS)."
+  fi
+fi
+
+if [[ "$WHICH" == "mashuprender" || "$WHICH" == "all" ]]; then
+  if has_accelerate; then
+    build_stretch_shim
+    MIXR_SFX_DIR="$ROOT/Mixr/Resources/SFX" \
+      run_harness "$ROOT/DevTests/MashupRenderTests.swift" "$BIN_DIR"/mixr_mashup_render_tests \
+      "${STRETCH_FLAGS[@]}" "${MASHUP_RENDER_SOURCES[@]}"
+  else
+    echo "Skipping the mashup render harness: it needs Accelerate (macOS)."
   fi
 fi

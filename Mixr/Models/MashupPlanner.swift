@@ -1019,7 +1019,13 @@ nonisolated enum MashupPlanner {
     static func activity(_ s: MashupSongAnalysis, _ c: StretchedClip, _ lo: Int = 0, _ hi: Int? = nil) -> [Bool] {
         let env = s.vocalEnvelope.monoDb.values
         let hi = hi ?? c.frames
-        let d = (lo..<max(hi, lo)).map { c.level(env, $0, silent: -180) }
+        return activity(levelsDb: (lo..<max(hi, lo)).map { c.level(env, $0, silent: -180) })
+    }
+
+    /// mashup.activity on a voice's own 10 ms levels (20·log10 RMS): singing is within 18 dB of the 90th percentile
+    /// of the sounding frames, with breaths under 0.12 s inside a phrase closed. The planner feeds it levels
+    /// predicted from the source envelope; the renderer feeds it levels measured on the audio it rendered.
+    static func activity(levelsDb d: [Double]) -> [Bool] {
         let loud = d.filter { $0 > -70 }
         guard !loud.isEmpty else { return [Bool](repeating: false, count: d.count) }
         let thr = percentile(loud, 90) - 18
