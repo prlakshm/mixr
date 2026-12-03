@@ -1,0 +1,257 @@
+{
+ "schema": 2,
+ "name": "paramore-x-tatu",
+ "songs": [
+  "paramore-all-i-wanted",
+  "tatu-all-the-things-she-said"
+ ],
+ "python": {
+  "style": "switch",
+  "plan": [
+   [
+    2,
+    [
+     0,
+     1,
+     2,
+     3
+    ]
+   ],
+   [
+    8,
+    [
+     4,
+     5
+    ]
+   ]
+  ],
+  "semis": 0,
+  "lead_semis": -1,
+  "lead": "paramore-all-i-wanted",
+  "guest": "tatu-all-the-things-she-said",
+  "bpm": 80,
+  "bar": 3.0,
+  "rates": [
+   1.111,
+   0.889
+  ],
+  "guest_share": 0.462,
+  "sections": [
+   {
+    "label": "verse",
+    "start": 10,
+    "bars": 4
+   },
+   {
+    "label": "pre",
+    "start": 14,
+    "bars": 4
+   },
+   {
+    "label": "chorus",
+    "start": 18,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "break",
+    "start": 22,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "verse2",
+    "start": 26,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "pre",
+    "start": 30,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "chorus",
+    "start": 34,
+    "bars": 4
+   },
+   {
+    "label": "chorus",
+    "start": 38,
+    "bars": 4
+   },
+   {
+    "label": "break",
+    "start": 42,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "verse2",
+    "start": 46,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "pre",
+    "start": 50,
+    "bars": 4
+   },
+   {
+    "label": "final",
+    "start": 54,
+    "bars": 4
+   },
+   {
+    "label": "final",
+    "start": 58,
+    "bars": 4
+   }
+  ],
+  "clashes": [
+   {
+    "lead_block": 2,
+    "guest_block": 0,
+    "blocks": 4,
+    "consonance": 0.302,
+    "sour": 0.105
+   },
+   {
+    "lead_block": 8,
+    "guest_block": 4,
+    "blocks": 2,
+    "consonance": 0.233,
+    "sour": 0.14
+   }
+  ],
+  "conf": [
+   1.0,
+   1.0
+  ],
+  "grid": [
+   0.9999999999999948,
+   0.9999999999999969
+  ],
+  "guest_labels": [
+   "chorus",
+   "chorus",
+   "verse",
+   "pre",
+   "chorus",
+   "chorus",
+   "bridge",
+   "break",
+   "break",
+   "verse2",
+   "pre",
+   "chorus",
+   "chorus",
+   "chorus",
+   "bridge",
+   "bridge",
+   "final",
+   "final"
+  ],
+  "approved_layout": false,
+  "report": {
+   "turns": [
+    {
+     "block": 2,
+     "blocks": [
+      0,
+      1,
+      2,
+      3
+     ],
+     "t_in": 55.81,
+     "t_out": 104.4,
+     "why": [
+      "anchor",
+      "pause"
+     ],
+     "lag_ms": 0,
+     "phase_ms": -46,
+     "phase_conf": null,
+     "gain_db": 3.0
+    },
+    {
+     "block": 8,
+     "blocks": [
+      4,
+      5
+     ],
+     "t_in": 124.64,
+     "t_out": 147.0,
+     "why": [
+      "line",
+      "pause"
+     ],
+     "lag_ms": 0,
+     "phase_ms": -51,
+     "phase_conf": null,
+     "gain_db": 2.6
+    }
+   ],
+   "teaser_bars": 0,
+   "zero_ms": -33,
+   "lead_rel_ms": 0,
+   "lead_phase_conf": 1.24,
+   "answers": [],
+   "peak": {
+    "t": 156.0,
+    "bars": 2,
+    "final": 162.0,
+    "call_src": [
+     186.56,
+     188.44
+    ]
+   },
+   "end_src": [
+    185.15,
+    225.8
+   ],
+   "ending": "fade",
+   "voice_fades": false,
+   "last_word": 187.87
+  },
+  "auto": {
+   "key_fit": 0.279,
+   "key_sour": 0.117,
+   "climax_db": [
+    -0.7,
+    0.3
+   ],
+   "chorus_blocks": [
+    5,
+    9
+   ],
+   "tempos": [
+    72.0,
+    90.0
+   ],
+   "stretch": 0.118,
+   "switch_because": "tempo",
+   "lead_because": "your note",
+   "tempo_because": "meet in the middle",
+   "key_because": "same key",
+   "weak_match": [
+    "tempos far apart"
+   ],
+   "a_turn": 2,
+   "chorus_only": false,
+   "early_layer": false,
+   "b_start": null
+  },
+  "ending_measures": {
+   "final_block": 11,
+   "record_stop": null,
+   "in_front_after": null,
+   "t_cut": null,
+   "line_through": 187.2347471114505,
+   "last_voice": 194.39000000000001
+  }
+ },
+ "approved": null,
+ "approvedOnOtherAnalysis": false
+}
