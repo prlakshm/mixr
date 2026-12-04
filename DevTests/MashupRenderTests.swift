@@ -18,6 +18,9 @@ import Foundation
 //   rule 9   a record's own kick under the programmed one is two kicks; with its kick band taken out it is one
 //   rule 21  every bus brought back between two samples after the beat drop is a step in the gain; the 5 ms
 //            return is not
+// One more is measured without changing the default: where the intro meets the body the prototype's two fades meet
+// on the first downbeat (a dip, and a softened downbeat). Two alternatives are options: a 5 ms microfade on each
+// side, and an equal-power overlap on the record's own lead-in (as full as what the record has before its first bar).
 //
 // MIXR_MASHUP_RENDER_TABLES=1 also prints bar-by-bar levels of the mix and the taps around each transition (a
 // developer aid for reviewing them; it changes no check).
@@ -1044,6 +1047,116 @@ do {
     }
 } catch {
     check("background layer", false, "\(error)")
+}
+
+// MARK: - 15. Where the intro meets the body (three entrances; the prototype's is the default)
+
+do {
+    // The default is the prototype's entrance, kept so the renders approved by ear do not change: the intro's loops
+    // fade out over their last 12–20 ms and the body fades in over its first 30 ms, meeting on the first downbeat.
+    // The two alternatives are rule 26's microfade and rule 27's overlap, at that downbeat. All three are measured
+    // here on the same pair; which one ships is the owner's call, by ear.
+    guard let r = ringRender else { throw Missing("no ring render") }
+    let leadSong = MashupRenderFixtures.lead("synth-lead-ring", tail: "o")
+    func rendered(_ entrance: MashupRenderer.Options.Entrance) throws -> Rendered {
+        var options = MashupRenderer.Options()
+        options.entrance = entrance
+        return try renderPair(leadSong, guestSong, options: options)
+    }
+    let m = try rendered(.microfade), o = try rendered(.overlapped)
+    print(m.glitches.text)
+    print(o.glitches.text)
+    let bar = r.plan.barSeconds
+    let bodyStart = Int((Double(MashupPlanner.introBars) * bar * fs).rounded(.toNearestOrEven))
+    let bodyFrames = Int(4 * Double(r.plan.blockCount) * bar * fs)
+    let t0 = Double(bodyStart) / fs
+    let k = Int(MashupRenderer.clipFadeSeconds * fs)
+    struct Entrance {
+        var intro: MashupClipPlacement, body: MashupClipPlacement
+        var fall: MashupGainLane, rise: MashupGainLane
+        var overlap: Int { intro.startSample + intro.frames - body.startSample }
+        var fallMs: Double { (fall.keys[1].time - fall.keys[0].time) * 1000 }
+        var riseMs: Double { (rise.keys[1].time - rise.keys[0].time) * 1000 }
+    }
+    func entrance(_ x: Rendered) -> Entrance? {
+        guard let a = x.render.placements.first(where: { $0.name == "intro drums" }), let b = x.render.placements.first(where: { $0.name == "lead body drums" }),
+              let fall = x.render.automation.last(where: { $0.target == "intro drums" && $0.lane.name == "fade out" })?.lane,
+              let rise = x.render.automation.first(where: { $0.target == "lead body drums" && $0.lane.name == "fade in" })?.lane,
+              fall.keys.count == 2, rise.keys.count == 2 else { return nil }
+        return Entrance(intro: a, body: b, fall: fall, rise: rise)
+    }
+    guard let old = entrance(r), let micro = entrance(m), let new = entrance(o) else { throw Missing("the intro's or the body's drum clip or fade is missing") }
+    check("entrance: as the prototype places it (the default), the intro ends where the body begins, on the first downbeat, a 12 ms fade-out against a 30 ms fade-in with nothing overlapping",
+          old.overlap == 0 && old.body.startSample == bodyStart && abs(old.fallMs - 12) < 0.1 && abs(old.riseMs - 30) < 0.1,
+          String(format: "%d samples of overlap; the drums' loop fades out over %.1f ms, the body fades in over %.1f ms", old.overlap, old.fallMs, old.riseMs))
+    check("entrance, microfade: the same hard cut on the downbeat with 5 ms on each side, as at the loop seam",
+          micro.overlap == 0 && micro.body.startSample == bodyStart && micro.body.frames == bodyFrames && abs(micro.fallMs - 5) < 0.1 && abs(micro.riseMs - 5) < 0.1,
+          String(format: "%d samples of overlap; out over %.1f ms, in over %.1f ms", micro.overlap, micro.fallMs, micro.riseMs))
+    var power = 1.0
+    if new.overlap > 0 {
+        power = 0
+        for s in new.body.startSample..<(new.body.startSample + new.overlap) {
+            let a = new.fall.value(atSample: s, sampleRate: fs), b = new.rise.value(atSample: s, sampleRate: fs)
+            power = max(power, abs(a * a + b * b - 1))
+        }
+    }
+    check("entrance, overlapped: the body arrives 30 ms early on its own lead-in, across the intro's last 30 ms (real temporal overlap), and the two fades keep power constant",
+          new.overlap == k && new.body.startSample == bodyStart - k && new.body.frames == bodyFrames + k && power < 0.01,
+          "\(new.overlap) samples of overlap ending on the downbeat; sin² + cos² off by at most \(f3(power))")
+    universalChecks("microfaded entrance", m)
+    universalChecks("overlapped entrance", o)
+
+    // On the rendered mix: the join measure, taken at the first downbeat.
+    let limit = MashupRenderChecks.Limits.maxJoinNotchDb
+    let dipOld = r.glitches.entranceNotchDb ?? 0, dipMicro = m.glitches.entranceNotchDb ?? 99, dipNew = o.glitches.entranceNotchDb ?? 99
+    check("entrance: two fades meeting on the first downbeat leave a dip a join is not allowed — the prototype's entrance FAILS the join measure there",
+          dipOld > limit, String(format: "deepest 4 ms dip %.1f dB below its sides (a join's limit is %.0f dB)", dipOld, limit))
+    // A hard cut with 5 ms on each side is not an overlap: a 4 ms block across the cut sits inside both fades, so
+    // this measure still reads over a join's limit. Shallower than the prototype's, not gone.
+    check("entrance, microfade: the dip is at least 6 dB shallower than the prototype's (it still reads over a join's limit on this pair)", dipOld - dipMicro >= 6,
+          String(format: "%.1f dB against %.1f dB (a join's limit is %.0f dB)", dipMicro, dipOld, limit))
+    // The overlap is only as full as what the record has before its first bar. This record has next to nothing there,
+    // so the loops' 30 ms fade still shows before the downbeat: shallower than the prototype's, not gone.
+    let before = rmsDb(o.render.leadDrums, from: t0 - 0.03, to: t0), after = rmsDb(o.render.leadDrums, from: t0, to: t0 + 0.03)
+    check("entrance, overlapped: the dip is at least 6 dB shallower than the prototype's, and it lies before the downbeat", dipOld - dipNew >= 6,
+          String(format: "%.1f dB against %.1f dB; the lead's drums in the 30 ms of lead-in %.0f dB, in the 30 ms after the downbeat %.0f dB", dipNew, dipOld, before, after))
+    for (label, x) in [("two fades meeting (default)", r), ("microfade", m), ("overlapped", o)] {
+        let mono = AutoRenderMeters.monoMean(x.render.channels).map { Float($0) }
+        let a = Int((t0 - 0.04) * fs)
+        let e = AutoRenderMeters.blockDB(Array(mono[a..<(a + Int(0.08 * fs))]), block: 176)
+        info("   \(label), 4 ms levels from 40 ms before the downbeat to 40 ms after: " + e.map { String(format: "%.0f", $0) }.joined(separator: " ") + " dB")
+    }
+
+    // The downbeat itself, on the lead's drums (their tap carries the body only): its first 20 ms against the same
+    // 20 ms of the next bar's downbeat.
+    func downbeat(_ x: Rendered) -> (first: Double, next: Double) {
+        (rmsDb(x.render.leadDrums, from: t0, to: t0 + 0.02), rmsDb(x.render.leadDrums, from: t0 + bar, to: t0 + bar + 0.02))
+    }
+    let hitOld = downbeat(r), hitMicro = downbeat(m), hitNew = downbeat(o)
+    check("entrance: a body that fades in over its first 30 ms loses the attack of its first downbeat — the prototype's entrance FAILS a whole downbeat (3 dB or more under the next bar's)",
+          hitOld.first < hitOld.next - 3, String(format: "the drums' first 20 ms: %.1f dB on the first downbeat, %.1f dB on the next bar's", hitOld.first, hitOld.next))
+    check("entrance, microfade: the first downbeat is whole (within 3 dB of the next bar's)", abs(hitMicro.first - hitMicro.next) < 3,
+          String(format: "%.1f dB on the first downbeat, %.1f dB on the next bar's", hitMicro.first, hitMicro.next))
+    check("entrance, overlapped: the first downbeat is whole (within 3 dB of the next bar's)", abs(hitNew.first - hitNew.next) < 3,
+          String(format: "%.1f dB on the first downbeat, %.1f dB on the next bar's", hitNew.first, hitNew.next))
+
+    // Nothing else moves: once the prototype's fade-in would be over, the taps are the default render's samples.
+    func sameFrom(_ a: [Float], _ b: [Float], _ from: Int) -> Bool {
+        let n = min(a.count, b.count)
+        guard n > from else { return false }
+        for i in from..<n where a[i].bitPattern != b[i].bitPattern { return false }
+        return true
+    }
+    func sameElsewhere(_ x: Rendered) -> Bool {
+        sameFrom(r.render.leadDrums, x.render.leadDrums, bodyStart + k) && sameFrom(r.render.leadVoice, x.render.leadVoice, bodyStart + k)
+            && sameFrom(r.render.guestVoice, x.render.guestVoice, 0)
+            && zip(r.render.report.report.turns, x.render.report.report.turns).allSatisfy { $0.handoffIn == $1.handoffIn && $0.handoffOut == $1.handoffOut && $0.gainDb == $1.gainDb }
+    }
+    check("entrance, microfade and overlapped: from 30 ms after the downbeat on, the lead's drums and both voices are the default render's samples, and the handoffs and voice gains are unchanged",
+          sameElsewhere(m) && sameElsewhere(o),
+          "mix lengths \(r.render.channels[0].count), \(m.render.channels[0].count) and \(o.render.channels[0].count) samples")
+} catch {
+    check("entrance", false, "\(error)")
 }
 
 print("\n\(passes) passed, \(failures) failed")

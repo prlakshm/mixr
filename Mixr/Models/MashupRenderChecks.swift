@@ -87,12 +87,21 @@ nonisolated enum MashupRenderChecks {
         var joinNotchDb: Double?
         var voiceDropDb: Double?
         var voiceDropSeconds: Double?
+        /// The join measure taken where the intro meets the body (the first downbeat), and when that is. Reported,
+        /// not a check: the prototype fades the intro out and the body in at that downbeat, and whether the body
+        /// should arrive another way (`MashupRenderer.Options.entrance`) is the owner's call.
+        var entranceNotchDb: Double?
+        var entranceSeconds: Double?
         var checks: [Check]
 
         var passed: Bool { checks.allSatisfy(\.passed) }
         var text: String {
-            (["── Mashup glitch checks: \(passed ? "PASS" : "FAIL") ──"] + checks.map { "  \($0.passed ? "ok  " : "FAIL") \($0.name): \($0.detail)" })
-                .joined(separator: "\n")
+            var lines = ["── Mashup glitch checks: \(passed ? "PASS" : "FAIL") ──"] + checks.map { "  \($0.passed ? "ok  " : "FAIL") \($0.name): \($0.detail)" }
+            if let dip = entranceNotchDb, let at = entranceSeconds {
+                lines.append(String(format: "  note where the intro meets the body: deepest 4 ms dip %.1f dB below its sides at %.2f s (measured, not a check; a join's limit is %.0f dB)",
+                                    dip, at, Limits.maxJoinNotchDb))
+            }
+            return lines.joined(separator: "\n")
         }
     }
 
@@ -119,7 +128,9 @@ nonisolated enum MashupRenderChecks {
             checks.append(Check(name: "lead voice at the ending", passed: cut.dropDb <= Limits.maxVoiceDropDb,
                                 detail: String(format: "largest 20 ms drop %.1f dB at %.2f s (limit ≤ %.0f dB)", cut.dropDb, cut.atSeconds, Limits.maxVoiceDropDb)))
         }
-        return Result(seam: s, joinNotchDb: notch, voiceDropDb: cut?.dropDb, voiceDropSeconds: cut?.atSeconds, checks: checks)
+        let entrance = Double(render.report.firstVocalBar) * render.report.bar
+        return Result(seam: s, joinNotchDb: notch, voiceDropDb: cut?.dropDb, voiceDropSeconds: cut?.atSeconds,
+                      entranceNotchDb: joinNotchDb(mono: mono, sampleRate: fs, atSeconds: entrance), entranceSeconds: entrance, checks: checks)
     }
 
     /// What the rendered-PCM quality gate needs to know about a render: its voices, where it edited, where the

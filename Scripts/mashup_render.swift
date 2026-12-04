@@ -22,6 +22,11 @@
 //   --window STEM=BLOCK/HOP   a stretcher window in ms, e.g. --window drums=60/15 (repeatable)
 //   --riser FILE              the riser sound effect (default Mixr/Resources/SFX/riser.wav under the current folder);
 //                             --riser none renders without one
+//   --band-crossfade LAW      when whole records trade places: constant-sum (the default, the prototype's) or
+//                             equal-power, for the owner to compare by ear
+//   --entrance HOW            how the body arrives on the first downbeat: two-fades (the default, the prototype's),
+//                             microfade (5 ms on each side) or overlapped (a 30 ms crossfade onto the body's own
+//                             lead-in), for the owner to compare by ear
 //   --float                   write 32-bit float WAV
 //   --measure-lead            measure how far the stretched voices run ahead of the nominal timeline (no render)
 import Foundation
@@ -85,6 +90,15 @@ struct MashupRenderCLI {
                 case .other: options.stretch.other = w
                 }
             case "--riser": riserPath = value(a)
+            case "--band-crossfade":
+                switch value(a) {
+                case "equal-power": options.bandCrossfade = .equalPower
+                case "constant-sum": options.bandCrossfade = .sineSquared
+                default: fail("--band-crossfade takes constant-sum or equal-power")
+                }
+            case "--entrance":
+                guard let entrance = MashupRenderer.Options.Entrance(rawValue: value(a)) else { fail("--entrance takes two-fades, microfade or overlapped") }
+                options.entrance = entrance
             case "--float": float = true
             case "--measure-lead": measureLead = true
             default:

@@ -340,6 +340,23 @@ nonisolated enum MashupRenderer {
         /// (the two gains always sum to one); `.equalPower` keeps the summed power of unrelated material constant.
         /// The owner decides by ear; the tests measure both.
         var bandCrossfade: MashupRamp = .sineSquared
+        /// How the body arrives on the first downbeat, where the intro's loops stop.
+        enum Entrance: String, Sendable, CaseIterable {
+            /// The prototype's: the loops fade out over their last 12–20 ms and the body fades in over its first
+            /// 30 ms, two fades meeting on the downbeat.
+            case twoFades = "two-fades"
+            /// Rule 26's treatment of the intro's other hard cut on a downbeat: a 5 ms microfade on each side.
+            case microfade
+            /// Rule 27's construction, mirrored: the body arrives 30 ms early on its own lead-in (the record just
+            /// before its first bar, from the same stretch) while the loops fade out across the same 30 ms, an
+            /// equal-power crossfade with real overlap. It applies when no sung teaser precedes the body (a teaser
+            /// hands over with 3 ms on each side) and the record has 30 ms before its first bar; otherwise the
+            /// entrance is the prototype's.
+            case overlapped
+        }
+        /// The prototype's by default, so the renders approved by ear do not change: the other two change the
+        /// first downbeat of every mashup, and the owner decides by ear. The tests measure all three.
+        var entrance: Entrance = .twoFades
 
         init() {}
     }
@@ -410,28 +427,41 @@ nonisolated enum MashupRenderer {
         [[Float](repeating: 0, count: max(frames, 0)), [Float](repeating: 0, count: max(frames, 0))]
     }
 
+    /// The stretcher sees this much of the record on each side of a clip.
+    static let clipRunInSeconds = 0.5
+
     /// engine.clip: `bars` source bars from bar `i`, rendered to exactly `seconds`. The stretcher sees half a second
-    /// of the record on each side, so the clip's own edges are clean.
+    /// of the record on each side, so the clip's own edges are clean. `leadIn` keeps that many samples of the run-in
+    /// in front of the clip (the record just before bar `i`, from the same stretch; zeros where the record has none).
     static func clip(_ song: MashupSongAnalysis, _ stems: MashupStems, _ stem: MashupStem, bar i: Int, bars: Int,
-                     seconds target: Double, semitones: Double, settings: MashupStretcher.Settings) throws -> [[Float]] {
+                     seconds target: Double, semitones: Double, settings: MashupStretcher.Settings, leadIn: Int = 0) throws -> [[Float]] {
         let a = song.t(i), b = song.t(i + bars)
-        let pad = 0.5
+        let pad = clipRunInSeconds
         let audio = stems[stem]
         let total = audio[0].count
         let sa = Int(max(a - pad, 0) * sampleRate), sb = Int(b * sampleRate + pad * sampleRate)
         let lo = min(sa, total), hi = min(max(sb, lo), total)
         let want = Int((target * sampleRate).rounded(.toNearestOrEven))
-        guard hi > lo, want > 0, b > a else { return zeros(want) }
+        guard hi > lo, want > 0, b > a else { return zeros(want + leadIn) }
         let rate = (b - a) / target
         let y = try MashupStretcher.timeStretch(audio, frames: lo..<hi, sampleRate: sampleRate, stretchFactor: rate,
                                                 semitones: semitones, stem: stem, settings: settings).channels
         let start = Int((a - Double(sa) / sampleRate) / rate * sampleRate)
+        let keep = min(max(leadIn, 0), start)
         return y.map { ch in
-            var out = [Float](repeating: 0, count: want)
+            var out = [Float](repeating: 0, count: want + leadIn)
             let n = min(want, ch.count - start)
-            if n > 0 { out.replaceSubrange(0..<n, with: ch[start..<(start + n)]) }
+            if n > 0 { out.replaceSubrange((leadIn - keep)..<(leadIn + n), with: ch[(start - keep)..<(start + n)]) }
             return out
         }
+    }
+
+    /// How many stretched samples of the record `clip` has in hand before the clip's first sample.
+    static func runIn(_ song: MashupSongAnalysis, bar i: Int, bars: Int, seconds target: Double) -> Int {
+        let a = song.t(i), b = song.t(i + bars)
+        guard b > a, target > 0 else { return 0 }
+        let sa = Int(max(a - clipRunInSeconds, 0) * sampleRate)
+        return max(Int((a - Double(sa) / sampleRate) / ((b - a) / target) * sampleRate), 0)
     }
 
     /// shape.stretch: the record from `t0` to `t1` seconds at the shared tempo (`rate` source seconds per output
@@ -747,9 +777,22 @@ nonisolated enum MashupRenderer {
         }
         var jobs: [(Piece, () throws -> [[Float]])] = []
         let settings = options.stretch
+        // With the overlapped entrance the body keeps 30 ms of its own lead-in, when the record has that much.
+        let overlapFrames = Int(clipFadeSeconds * SR)
+        let leadIn = options.entrance == .overlapped && P == 0
+            && runIn(ls, bar: lead.barOf(0), bars: 4 * n * lead.per, seconds: 4 * Double(n) * bar) >= overlapFrames ? overlapFrames : 0
+        // The fades on each side of the first downbeat: the body's in, and the intro's out (nil: each loop's own).
+        let bodyFadeIn: Double, introFadeOut: Double?
+        let prototypeFadeIn = P > 0 ? teaserFadeSeconds : clipFadeSeconds
+        switch options.entrance {
+        case .microfade: (bodyFadeIn, introFadeOut) = (min(prototypeFadeIn, seamSeconds), seamSeconds)
+        case .overlapped where leadIn > 0: (bodyFadeIn, introFadeOut) = (clipFadeSeconds, clipFadeSeconds)
+        case .twoFades, .overlapped: (bodyFadeIn, introFadeOut) = (prototypeFadeIn, nil)
+        }
         for stem in MashupStem.allCases {
             jobs.append((.body(stem), {
-                try clip(ls, input.leadStems, stem, bar: lead.barOf(0), bars: 4 * n * lead.per, seconds: 4 * Double(n) * bar, semitones: leadSemis, settings: settings)
+                try clip(ls, input.leadStems, stem, bar: lead.barOf(0), bars: 4 * n * lead.per, seconds: 4 * Double(n) * bar, semitones: leadSemis,
+                         settings: settings, leadIn: leadIn)
             }))
         }
         // A turn is the guest's voice over the lead's band (layer) or the guest's whole record (switch).
@@ -831,6 +874,15 @@ nonisolated enum MashupRenderer {
         let rendered = try run(work.count, parallel: options.parallel) { try work[$0].1() }
         var pieces: [Piece: [[Float]]] = [:]
         for (i, j) in work.enumerated() { pieces[j.0] = rendered[i] }
+        // The body's lead-in is set aside, so every measurement and lane below sees the body as it always was.
+        var bodyLeadIn: [MashupStem: [[Float]]] = [:]
+        if leadIn > 0 {
+            for stem in MashupStem.allCases {
+                let y = pieces[.body(stem)]!
+                bodyLeadIn[stem] = y.map { Array($0[..<leadIn]) }
+                pieces[.body(stem)] = y.map { Array($0[leadIn...]) }
+            }
+        }
         lap("\(work.count) stretches")
 
         // ── Measurements on the rendered voices (the engine measures its stretched clips, so do we). ──
@@ -930,6 +982,11 @@ nonisolated enum MashupRenderer {
         for stem in MashupStem.allCases {
             var y = pieces.removeValue(forKey: .body(stem))!
             for c in y.indices where y[c].count > bodyFrames { y[c].removeLast(y[c].count - bodyFrames) }
+            // With the overlapped entrance the clip begins on its lead-in, 30 ms before the first downbeat, and its
+            // fade-in is over by the downbeat. The lanes are placed in output time, so the body itself gets the same
+            // gains either way.
+            if let head = bodyLeadIn[stem] { y = zip(head, y).map { $0 + $1 } }
+            let firstSample = bodyStart - leadIn
             let name = "lead body \(stem.rawValue)"
             var levels: [Double] = []
             for label in labels {
@@ -939,15 +996,15 @@ nonisolated enum MashupRenderer {
                 }
             }
             if let lane = barLane("section levels", levels: levels, clipStart: bodyStart, bar: bar) {
-                mix.apply(lane, to: &y, startingAt: bodyStart, target: name)
+                mix.apply(lane, to: &y, startingAt: firstSample, target: name)
             }
-            if stem == .vocals, !turns.isEmpty { mix.apply(leadVoiceLane, to: &y, startingAt: bodyStart, target: name) }
-            if stem != .vocals, switching, !turns.isEmpty { mix.apply(leadBandLane, to: &y, startingAt: bodyStart, target: name) }
+            if stem == .vocals, !turns.isEmpty { mix.apply(leadVoiceLane, to: &y, startingAt: firstSample, target: name) }
+            if stem != .vocals, switching, !turns.isEmpty { mix.apply(leadBandLane, to: &y, startingAt: firstSample, target: name) }
             if stem == .drums, programmedKick, options.oneKick,
                let lane = barLane("own kick makes way for the programmed one", levels: kickBars.map { $0 ? 1 : 0 }, clipStart: bodyStart, bar: bar, always: true) {
-                mix.thin(&y, above: ownKickCornerHz, by: lane, startingAt: bodyStart, target: name)
+                mix.thin(&y, above: ownKickCornerHz, by: lane, startingAt: firstSample, target: name)
             }
-            mix.add(stem.bus, y, at: bodyStart, fadeIn: P > 0 ? teaserFadeSeconds : clipFadeSeconds, fadeOut: clipFadeSeconds,
+            mix.add(stem.bus, y, at: firstSample, fadeIn: bodyFadeIn, fadeOut: clipFadeSeconds,
                     tap: stem == .vocals ? .voiceA : stem == .drums ? .drumsA : nil, name: name)
         }
         // The programmed kick: one clip per run of chorus bars, on the lead's own drum phase (rule 9).
@@ -1115,7 +1172,9 @@ nonisolated enum MashupRenderer {
                 if options.seamMicrofade && seamOutput - k >= 0 { mix.apply(seam, to: &y, startingAt: 0, target: name) }
                 if layer.stem == .other { y = y.map { MashupDSP.lowPassSweep($0, from: 300, to: 9000) } }
                 mix.apply(build("intro build", from: layer.from, to: layer.to), to: &y, startingAt: 0, target: name)
-                mix.add(layer.stem.bus, y, at: 0, gain: layer.gain, fadeIn: defaultFadeSeconds, fadeOut: layer.fadeOut, name: name)
+                // The loops end on the first downbeat: on their own fades (the prototype's), on a microfade, or across
+                // the body's 30 ms lead-in (`Options.entrance`).
+                mix.add(layer.stem.bus, y, at: 0, gain: layer.gain, fadeIn: defaultFadeSeconds, fadeOut: introFadeOut ?? layer.fadeOut, name: name)
             }
         }
         // Rule 15: sung teaser lines before the first sung block stay, as the end of the intro.
