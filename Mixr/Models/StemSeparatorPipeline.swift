@@ -23,8 +23,9 @@ import Foundation
 // finished stretch of the four stems to the caller, and never holds a whole
 // song.
 
-/// Runs the four U-Nets on one block of magnitudes. The executor behind it
-/// can be swapped (Metal Performance Shaders Graph today).
+/// Runs the four U-Nets on one block of magnitudes. Two executors stand
+/// behind it: `StemSeparatorMPSGraphNetwork` (Metal Performance Shaders Graph
+/// on the GPU) and `StemSeparatorAccelerateNetwork` (Accelerate on the CPU).
 nonisolated protocol StemSeparatorNetwork: AnyObject {
     /// One line for diagnostics, e.g. which device computes.
     var summary: String { get }

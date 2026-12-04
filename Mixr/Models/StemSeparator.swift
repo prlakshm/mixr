@@ -13,7 +13,9 @@ import Foundation
 //                            four stem files out
 //   StemSeparationPipeline   framing, masks, overlap-add, one segment at a time
 //   StemSeparatorSTFT        the transform pair (vDSP)
-//   StemSeparatorNetwork     the four U-Nets (Metal Performance Shaders Graph)
+//   StemSeparatorNetwork     the four U-Nets on the GPU (Metal Performance
+//                            Shaders Graph); StemSeparatorNetworkCPU has the
+//                            same networks on the CPU (Accelerate)
 //   StemSeparatorWeights     the weight files in the bundle
 //
 // Nothing in the app calls this yet.
@@ -35,6 +37,18 @@ nonisolated enum StemSeparator {
         case float32
     }
 
+    /// Which code computes the four networks. Both are float32 and are held
+    /// to the same TensorFlow fixtures by the tests.
+    nonisolated enum Executor: String, Sendable {
+        /// The GPU where Metal Performance Shaders Graph can run, the CPU
+        /// elsewhere (the iOS Simulator, or no Metal device).
+        case automatic
+        /// Metal Performance Shaders Graph. Throws in the iOS Simulator.
+        case gpu
+        /// Accelerate matrix products.
+        case cpu
+    }
+
     nonisolated struct Options: Sendable {
         var sampleFormat: SampleFormat
         /// Folder holding `StemSeparatorWeights.json` and the four weight
@@ -42,15 +56,18 @@ nonisolated enum StemSeparator {
         var weightsDirectory: URL?
         /// Hash every weight file against the manifest before using it.
         var verifyWeightChecksums: Bool
+        var executor: Executor
 
         nonisolated init(
             sampleFormat: SampleFormat = .pcm16,
             weightsDirectory: URL? = nil,
-            verifyWeightChecksums: Bool = false
+            verifyWeightChecksums: Bool = false,
+            executor: Executor = .automatic
         ) {
             self.sampleFormat = sampleFormat
             self.weightsDirectory = weightsDirectory
             self.verifyWeightChecksums = verifyWeightChecksums
+            self.executor = executor
         }
     }
 
@@ -142,11 +159,7 @@ nonisolated enum StemSeparator {
         let reader = try StemSeparatorAudioReader(url: audioFile)
         // Nothing to separate: say so before the networks are loaded.
         guard reader.estimatedSampleCount > 0 else { throw Failure.emptyAudio(audioFile) }
-        let network = try StemSeparatorMPSGraphNetwork(
-            weights: weights, verifyChecksums: options.verifyWeightChecksums)
-        try network.prepare(
-            frames: StemSeparatorModel.segmentFrames, bins: StemSeparatorModel.frequencyBins,
-            stemPrepared: { _ in if isCancelled() { throw CancellationError() } })
+        let network = try preparedNetwork(weights: weights, options: options, isCancelled: isCancelled)
         let loadSeconds = uptime() - started
 
         let stems = StemSeparatorModel.stems
@@ -210,6 +223,34 @@ nonisolated enum StemSeparator {
             for url in partials { try? manager.removeItem(at: url) }
             throw error
         }
+    }
+
+    /// The executor `options` asks for, with its weights loaded.
+    private nonisolated static func preparedNetwork(
+        weights: StemSeparatorWeights, options: Options, isCancelled: () -> Bool
+    ) throws -> StemSeparatorNetwork {
+        let frames = StemSeparatorModel.segmentFrames
+        let bins = StemSeparatorModel.frequencyBins
+        let onGPU: Bool
+        switch options.executor {
+        case .automatic: onGPU = StemSeparatorMPSGraphNetwork.isSupported
+        case .gpu: onGPU = true
+        case .cpu: onGPU = false
+        }
+        if onGPU {
+            let network = try StemSeparatorMPSGraphNetwork(
+                weights: weights, verifyChecksums: options.verifyWeightChecksums)
+            try network.prepare(
+                frames: frames, bins: bins,
+                stemPrepared: { _ in if isCancelled() { throw CancellationError() } })
+            return network
+        }
+        let network = StemSeparatorAccelerateNetwork(
+            weights: weights, verifyChecksums: options.verifyWeightChecksums)
+        try network.prepare(
+            frames: frames, bins: bins,
+            stemPrepared: { _ in if isCancelled() { throw CancellationError() } })
+        return network
     }
 
     private nonisolated static func uptime() -> Double {

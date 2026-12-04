@@ -4,7 +4,15 @@
 # needed; needs a Mac with a Metal GPU.
 #
 #   Scripts/run_stem_tests.sh
-#       Every committed test (fixtures in DevTests/Fixtures/StemSeparator).
+#       Every committed test (fixtures in DevTests/Fixtures/StemSeparator),
+#       both executors: Metal Performance Shaders Graph on the GPU and
+#       Accelerate on the CPU.
+#
+#   Scripts/run_stem_tests.sh --simulator [device]
+#       The same tests built for the iOS Simulator and run inside a booted
+#       simulator (default: whichever is booted; or a device name or UDID).
+#       Metal Performance Shaders Graph cannot run there, so the CPU executor
+#       carries every test and the GPU checks are left out.
 #
 #   Scripts/run_stem_tests.sh --fixtures
 #       Rebuild the fixtures with the Spleeter virtualenv (TensorFlow), from
@@ -28,13 +36,13 @@
 #   Scripts/run_stem_tests.sh --memory
 #       Local measurement: memory footprint after each stage of a separation.
 #
-# Environment: STEM_PYTHON (python with spleeter, default the Mixr venv),
-# FFMPEG (default ~/bin/ffmpeg), STEM_KEEP=1 keeps the work folder.
+# Environment: STEM_EXECUTOR (auto, gpu or cpu: which executor the four
+# measurement modes use; default auto, which is the GPU on a Mac),
+# STEM_PYTHON (python with spleeter, default the Mixr venv), FFMPEG (default
+# ~/bin/ffmpeg), STEM_SIM_TARGET (default arm64-apple-ios26.5-simulator),
+# STEM_KEEP=1 keeps the work folder.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-if command -v xcrun >/dev/null 2>&1; then
-  SWIFTC=(xcrun swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)")
-elif [[ -n "${SWIFT_BIN:-}" ]]; then SWIFTC=("$SWIFT_BIN/swiftc"); else SWIFTC=(swiftc); fi
 PYTHON="${STEM_PYTHON:-$HOME/Documents/Mixr/thirdparty/spleeter/venv/bin/python3}"
 FFMPEG="${FFMPEG:-$HOME/bin/ffmpeg}"
 
@@ -42,13 +50,29 @@ WORK="$(mktemp -d)"
 if [[ -z "${STEM_KEEP:-}" ]]; then trap 'rm -rf "$WORK"' EXIT; else echo "work folder: $WORK"; fi
 
 cp "$ROOT/DevTests/StemSeparatorTests.swift" "$WORK/main.swift"
-"${SWIFTC[@]}" -O \
-  "$ROOT/Mixr/Models/StemSeparator.swift" \
-  "$ROOT/Mixr/Models/StemSeparatorWeights.swift" \
-  "$ROOT/Mixr/Models/StemSeparatorSTFT.swift" \
-  "$ROOT/Mixr/Models/StemSeparatorNetwork.swift" \
-  "$ROOT/Mixr/Models/StemSeparatorPipeline.swift" \
-  "$WORK/main.swift" -o "$WORK/stem_tests"
+SOURCES=(
+  "$ROOT/Mixr/Models/StemSeparator.swift"
+  "$ROOT/Mixr/Models/StemSeparatorWeights.swift"
+  "$ROOT/Mixr/Models/StemSeparatorSTFT.swift"
+  "$ROOT/Mixr/Models/StemSeparatorNetwork.swift"
+  "$ROOT/Mixr/Models/StemSeparatorNetworkCPU.swift"
+  "$ROOT/Mixr/Models/StemSeparatorPipeline.swift"
+  "$WORK/main.swift"
+)
+
+if [[ "${1:-}" == "--simulator" ]]; then
+  [[ $# -le 2 ]] || { echo "usage: $0 --simulator [device name or UDID]" >&2; exit 2; }
+  xcrun swiftc -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
+    -target "${STEM_SIM_TARGET:-arm64-apple-ios26.5-simulator}" -O \
+    "${SOURCES[@]}" -o "$WORK/stem_tests_sim"
+  xcrun simctl spawn "${2:-booted}" "$WORK/stem_tests_sim" "$ROOT"
+  exit $?
+fi
+
+if command -v xcrun >/dev/null 2>&1; then
+  SWIFTC=(xcrun swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)")
+elif [[ -n "${SWIFT_BIN:-}" ]]; then SWIFTC=("$SWIFT_BIN/swiftc"); else SWIFTC=(swiftc); fi
+"${SWIFTC[@]}" -O "${SOURCES[@]}" -o "$WORK/stem_tests"
 
 case "${1:-}" in
   "")

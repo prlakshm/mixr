@@ -28,12 +28,15 @@ import MetalPerformanceShadersGraph
 
 nonisolated enum StemSeparatorNetworkError: Error, CustomStringConvertible {
     case noMetalDevice
+    case graphUnavailableInSimulator
     case unsupportedSize(frames: Int, bins: Int)
     case graph(String)
 
     var description: String {
         switch self {
         case .noMetalDevice: return "Stem separation needs a Metal device"
+        case .graphUnavailableInSimulator:
+            return "Metal Performance Shaders Graph does not run in the iOS Simulator; use the CPU executor"
         case .unsupportedSize(let frames, let bins):
             return "Stem separator network: \(frames)×\(bins) is not a multiple of 64 in both directions"
         case .graph(let what): return "Stem separator network: \(what)"
@@ -208,7 +211,23 @@ nonisolated final class StemSeparatorMPSGraphNetwork: StemSeparatorNetwork {
 
     var summary: String { "Metal Performance Shaders Graph, float32, GPU \(device.name)" }
 
+    /// Whether this executor can run in this process. Never in the iOS
+    /// Simulator: any use of Metal Performance Shaders Graph there (seen in
+    /// the iOS 26.5 and 27.0 simulators on an Apple M5 Mac) raises an
+    /// Objective-C exception from `MPSGraphDevice`, which Swift cannot catch,
+    /// so the question must be asked before a graph is touched.
+    nonisolated static var isSupported: Bool {
+        #if targetEnvironment(simulator)
+        return false
+        #else
+        return MTLCreateSystemDefaultDevice() != nil
+        #endif
+    }
+
     nonisolated init(weights: StemSeparatorWeights, verifyChecksums: Bool = false, device: MTLDevice? = nil) throws {
+        #if targetEnvironment(simulator)
+        throw StemSeparatorNetworkError.graphUnavailableInSimulator
+        #else
         guard let device = device ?? MTLCreateSystemDefaultDevice(),
               let queue = device.makeCommandQueue()
         else { throw StemSeparatorNetworkError.noMetalDevice }
@@ -217,6 +236,7 @@ nonisolated final class StemSeparatorMPSGraphNetwork: StemSeparatorNetwork {
         self.device = device
         self.graphDevice = MPSGraphDevice(mtlDevice: device)
         self.queue = queue
+        #endif
     }
 
     /// Reads the weights and compiles the four graphs for one block size.

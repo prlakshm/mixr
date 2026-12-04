@@ -20,7 +20,14 @@ import MetalPerformanceShadersGraph
 //   stem_tests <repo> memory
 //
 // The last four are local measurements (three of them on audio that is not
-// in the repository); they assert nothing.
+// in the repository); they assert nothing. `separate` and `memory` use the
+// executor named by the environment variable STEM_EXECUTOR (auto, gpu, cpu;
+// default auto).
+//
+// Both executors are tested: Metal Performance Shaders Graph on the GPU and
+// Accelerate on the CPU. Built for the iOS Simulator, where the graph
+// framework cannot run, the GPU checks are left out and the CPU executor
+// carries every test.
 
 // MARK: Tolerances (enforced; the values seen are printed beside each check)
 
@@ -46,6 +53,8 @@ enum Tolerance {
     static let magnitudeDB = 120.0
     /// Swift networks against TensorFlow with the same weight files (dB).
     static let networkDB = 100.0
+    /// The CPU executor's output against the GPU executor's, networks and stems (dB).
+    static let executorAgreementDB = 100.0
     /// Swift stems against Spleeter's Separator (float32 checkpoint weights), dB.
     static let endToEndDB = 60.0
     /// The same figure may differ from Python-with-the-app's-weights by this (dB).
@@ -702,13 +711,82 @@ struct Context {
     }
 }
 
-// MARK: Graph helpers
+// MARK: Executors
+
+/// Whether this build can run Metal Performance Shaders Graph at all.
+#if targetEnvironment(simulator)
+let graphAvailable = false
+#else
+let graphAvailable = true
+#endif
+
+func environmentExecutor() throws -> StemSeparator.Executor {
+    guard let name = ProcessInfo.processInfo.environment["STEM_EXECUTOR"], !name.isEmpty else { return .automatic }
+    switch name {
+    case "auto", "automatic": return .automatic
+    case "gpu": return .gpu
+    case "cpu": return .cpu
+    default: throw TestError("STEM_EXECUTOR must be auto, gpu or cpu, not \(name)")
+    }
+}
+
+/// One way of computing the network's layers, for the tests against Keras.
+struct LayerImplementation {
+    typealias Tensor = StemSeparatorWeights.Tensor
+    let name: String
+    /// `mirrored` asks for the wrong padding (2 before, 1 after).
+    let stridedConvolution: (_ input: Tensor, _ kernel: Tensor, _ bias: [Float], _ mirrored: Bool) -> Tensor
+    let stridedTransposedConvolution: (_ input: Tensor, _ kernel: Tensor, _ bias: [Float], _ mirrored: Bool) -> Tensor
+    let dilatedConvolution: (_ input: Tensor, _ kernel: Tensor, _ bias: [Float]) -> Tensor
+    let affine: (_ input: Tensor, _ scale: [Float], _ offset: [Float]) -> Tensor
+    let elu: (_ input: Tensor) -> Tensor
+
+    static let cpu = LayerImplementation(
+        name: "CPU",
+        stridedConvolution: { input, kernel, bias, mirrored in
+            StemSeparatorCPULayers.stridedConvolution(input, kernel: kernel, bias: bias, padBefore: mirrored ? 2 : 1)
+        },
+        stridedTransposedConvolution: { input, kernel, bias, mirrored in
+            StemSeparatorCPULayers.stridedTransposedConvolution(input, kernel: kernel, bias: bias, cropBefore: mirrored ? 2 : 1)
+        },
+        dilatedConvolution: { StemSeparatorCPULayers.dilatedConvolution($0, kernel: $1, bias: $2) },
+        affine: { StemSeparatorCPULayers.affine($0, scale: $1, offset: $2) },
+        elu: { StemSeparatorCPULayers.elu($0) })
+
+    #if !targetEnvironment(simulator)
+    static let gpu = LayerImplementation(
+        name: "GPU",
+        stridedConvolution: { input, kernel, bias, mirrored in
+            runLayer(input) {
+                StemSeparatorGraphLayers.stridedConvolution($0, $1, kernel: kernel, bias: bias, padding: mirrored ? (2, 1) : (1, 2))
+            }
+        },
+        stridedTransposedConvolution: { input, kernel, bias, mirrored in
+            runLayer(input) {
+                StemSeparatorGraphLayers.stridedTransposedConvolution(
+                    $0, $1, outputHeight: 2 * input.shape[1], outputWidth: 2 * input.shape[2],
+                    kernel: kernel, bias: bias, padding: mirrored ? (2, 1) : (1, 2))
+            }
+        },
+        dilatedConvolution: { input, kernel, bias in
+            runLayer(input) { StemSeparatorGraphLayers.dilatedConvolution($0, $1, kernel: kernel, bias: bias) }
+        },
+        affine: { input, scale, offset in
+            runLayer(input) { StemSeparatorGraphLayers.affine($0, $1, scale: scale, offset: offset) }
+        },
+        elu: { input in runLayer(input) { StemSeparatorGraphLayers.elu($0, $1) } })
+    static let all = [gpu, cpu]
+    #else
+    static let all = [cpu]
+    #endif
+}
 
 let metalDevice: MTLDevice = {
     guard let device = MTLCreateSystemDefaultDevice() else { fatalError("these tests need a Metal device") }
     return device
 }()
 
+#if !targetEnvironment(simulator)
 /// Runs one graph piece on the GPU.
 func runLayer(
     _ input: StemSeparatorWeights.Tensor, _ build: (MPSGraph, MPSGraphTensor) -> MPSGraphTensor
@@ -730,6 +808,7 @@ func runLayer(
         return StemSeparatorWeights.Tensor(shape: outShape, values: values)
     }
 }
+#endif
 
 func largestError(_ a: [Float], _ b: [Float]) -> Float {
     guard a.count == b.count else { return .infinity }
@@ -1041,69 +1120,61 @@ func testLayers(_ context: Context) throws {
     section("Network layers against Keras (TensorFlow padding)")
     let fixture = try context.load(LayerCases.self, "layer_cases.json")
     note(fixture.source)
-    for item in fixture.cases {
-        let input = item.input.tensor
-        let expected = item.output.values
-        switch item.operation {
-        case "stridedConvolution":
-            guard let kernel = item.kernel?.tensor, let bias = item.bias?.values else { throw TestError("bad case \(item.name)") }
-            let out = runLayer(input) { StemSeparatorGraphLayers.stridedConvolution($0, $1, kernel: kernel, bias: bias) }
-            let error = largestError(out.values, expected)
-            check("\(item.name): pad 1 before, 2 after", out.shape == item.output.shape && error <= Tolerance.layerAbsoluteError,
-                  "largest error \(error), enforced ≤ \(Tolerance.layerAbsoluteError)")
-            let mirrored = runLayer(input) {
-                StemSeparatorGraphLayers.stridedConvolution($0, $1, kernel: kernel, bias: bias, padding: (2, 1))
+    if !graphAvailable { note("Metal Performance Shaders Graph cannot run in the iOS Simulator: CPU layers only") }
+    for layers in LayerImplementation.all {
+        for item in fixture.cases {
+            let input = item.input.tensor
+            let expected = item.output.values
+            let name = "\(layers.name) \(item.name)"
+            switch item.operation {
+            case "stridedConvolution":
+                guard let kernel = item.kernel?.tensor, let bias = item.bias?.values else { throw TestError("bad case \(item.name)") }
+                let out = layers.stridedConvolution(input, kernel, bias, false)
+                let error = largestError(out.values, expected)
+                check("\(name): pad 1 before, 2 after", out.shape == item.output.shape && error <= Tolerance.layerAbsoluteError,
+                      "largest error \(error), enforced ≤ \(Tolerance.layerAbsoluteError)")
+                let wrong = largestError(layers.stridedConvolution(input, kernel, bias, true).values, expected)
+                check("\(name): the mirrored padding (2 before, 1 after) is wrong (control)", wrong >= Tolerance.wrongPaddingError,
+                      "largest error \(wrong), enforced ≥ \(Tolerance.wrongPaddingError)")
+            case "stridedTransposedConvolution":
+                guard let kernel = item.kernel?.tensor, let bias = item.bias?.values else { throw TestError("bad case \(item.name)") }
+                let out = layers.stridedTransposedConvolution(input, kernel, bias, false)
+                let error = largestError(out.values, expected)
+                check("\(name): crop 1 before, 2 after", out.shape == item.output.shape && error <= Tolerance.layerAbsoluteError,
+                      "largest error \(error), enforced ≤ \(Tolerance.layerAbsoluteError)")
+                let wrong = largestError(layers.stridedTransposedConvolution(input, kernel, bias, true).values, expected)
+                check("\(name): the mirrored crop (2 before, 1 after) is wrong (control)", wrong >= Tolerance.wrongPaddingError,
+                      "largest error \(wrong), enforced ≥ \(Tolerance.wrongPaddingError)")
+            case "dilatedConvolution":
+                guard let kernel = item.kernel?.tensor, let bias = item.bias?.values else { throw TestError("bad case \(item.name)") }
+                let out = layers.dilatedConvolution(input, kernel, bias)
+                let error = largestError(out.values, expected)
+                check("\(name): pad 3 and 3", out.shape == item.output.shape && error <= Tolerance.layerAbsoluteError,
+                      "largest error \(error), enforced ≤ \(Tolerance.layerAbsoluteError)")
+            case "batchNorm":
+                guard let gamma = item.gamma?.values, let beta = item.beta?.values, let mean = item.mean?.values,
+                      let variance = item.variance?.values, let epsilon = item.epsilon
+                else { throw TestError("bad case \(item.name)") }
+                let folded = StemSeparatorWeights.foldBatchNorm(gamma: gamma, beta: beta, mean: mean, variance: variance, epsilon: epsilon)
+                let out = layers.affine(input, folded.scale, folded.offset)
+                let scale = expected.map { abs($0) }.max() ?? 1
+                let error = largestError(out.values, expected) / scale
+                check("\(name): folded scale and offset equal Keras BatchNormalization (statistics not 0 and 1)",
+                      error <= Tolerance.foldRelativeError,
+                      "largest error / largest output \(error), enforced ≤ \(Tolerance.foldRelativeError)")
+                // Without the epsilon the fold is visibly off, so the check has teeth.
+                let careless = StemSeparatorWeights.foldBatchNorm(gamma: gamma, beta: beta, mean: mean, variance: variance, epsilon: 0)
+                let wrong = largestError(layers.affine(input, careless.scale, careless.offset).values, expected) / scale
+                check("\(name): folding without the 0.001 epsilon is wrong (control)", wrong > 100 * Tolerance.foldRelativeError,
+                      "largest error / largest output \(wrong)")
+            case "elu":
+                let out = layers.elu(input)
+                let error = largestError(out.values, expected)
+                check("\(name): equals Keras ELU from −30 to 30", error <= Tolerance.eluAbsoluteError,
+                      "largest error \(error), enforced ≤ \(Tolerance.eluAbsoluteError)")
+            default:
+                check("\(name): known operation", false, item.operation)
             }
-            let wrong = largestError(mirrored.values, expected)
-            check("\(item.name): the mirrored padding (2 before, 1 after) is wrong (control)", wrong >= Tolerance.wrongPaddingError,
-                  "largest error \(wrong), enforced ≥ \(Tolerance.wrongPaddingError)")
-        case "stridedTransposedConvolution":
-            guard let kernel = item.kernel?.tensor, let bias = item.bias?.values else { throw TestError("bad case \(item.name)") }
-            let height = item.output.shape[1], width = item.output.shape[2]
-            let out = runLayer(input) {
-                StemSeparatorGraphLayers.stridedTransposedConvolution(
-                    $0, $1, outputHeight: height, outputWidth: width, kernel: kernel, bias: bias)
-            }
-            let error = largestError(out.values, expected)
-            check("\(item.name): crop 1 before, 2 after", out.shape == item.output.shape && error <= Tolerance.layerAbsoluteError,
-                  "largest error \(error), enforced ≤ \(Tolerance.layerAbsoluteError)")
-            let mirrored = runLayer(input) {
-                StemSeparatorGraphLayers.stridedTransposedConvolution(
-                    $0, $1, outputHeight: height, outputWidth: width, kernel: kernel, bias: bias, padding: (2, 1))
-            }
-            let wrong = largestError(mirrored.values, expected)
-            check("\(item.name): the mirrored crop (2 before, 1 after) is wrong (control)", wrong >= Tolerance.wrongPaddingError,
-                  "largest error \(wrong), enforced ≥ \(Tolerance.wrongPaddingError)")
-        case "dilatedConvolution":
-            guard let kernel = item.kernel?.tensor, let bias = item.bias?.values else { throw TestError("bad case \(item.name)") }
-            let out = runLayer(input) { StemSeparatorGraphLayers.dilatedConvolution($0, $1, kernel: kernel, bias: bias) }
-            let error = largestError(out.values, expected)
-            check("\(item.name): pad 3 and 3", out.shape == item.output.shape && error <= Tolerance.layerAbsoluteError,
-                  "largest error \(error), enforced ≤ \(Tolerance.layerAbsoluteError)")
-        case "batchNorm":
-            guard let gamma = item.gamma?.values, let beta = item.beta?.values, let mean = item.mean?.values,
-                  let variance = item.variance?.values, let epsilon = item.epsilon
-            else { throw TestError("bad case \(item.name)") }
-            let folded = StemSeparatorWeights.foldBatchNorm(gamma: gamma, beta: beta, mean: mean, variance: variance, epsilon: epsilon)
-            let out = runLayer(input) { StemSeparatorGraphLayers.affine($0, $1, scale: folded.scale, offset: folded.offset) }
-            let scale = expected.map { abs($0) }.max() ?? 1
-            let error = largestError(out.values, expected) / scale
-            check("\(item.name): folded scale and offset equal Keras BatchNormalization (statistics not 0 and 1)",
-                  error <= Tolerance.foldRelativeError,
-                  "largest error / largest output \(error), enforced ≤ \(Tolerance.foldRelativeError)")
-            // Without the epsilon the fold is visibly off, so the check has teeth.
-            let careless = StemSeparatorWeights.foldBatchNorm(gamma: gamma, beta: beta, mean: mean, variance: variance, epsilon: 0)
-            let off = runLayer(input) { StemSeparatorGraphLayers.affine($0, $1, scale: careless.scale, offset: careless.offset) }
-            let wrong = largestError(off.values, expected) / scale
-            check("\(item.name): folding without the 0.001 epsilon is wrong (control)", wrong > 100 * Tolerance.foldRelativeError,
-                  "largest error / largest output \(wrong)")
-        case "elu":
-            let out = runLayer(input) { StemSeparatorGraphLayers.elu($0, $1) }
-            let error = largestError(out.values, expected)
-            check("\(item.name): max(x, 0) + exp(min(x, 0)) − 1 equals Keras ELU from −30 to 30", error <= Tolerance.eluAbsoluteError,
-                  "largest error \(error), enforced ≤ \(Tolerance.eluAbsoluteError)")
-        default:
-            check("\(item.name): known operation", false, item.operation)
         }
     }
 }
@@ -1145,54 +1216,73 @@ func testNetworks(_ context: Context, clip: Stereo) throws {
           "signal-to-difference \(fmt(d.decibels)) dB; enforced ≥ \(fmt(Tolerance.magnitudeDB)) dB")
 
     let weights = try StemSeparatorWeights(directory: context.weightsDirectory)
-    let network = try StemSeparatorMPSGraphNetwork(weights: weights)
-    note(network.summary)
+    var networks: [(name: String, network: StemSeparatorNetwork)] = []
+    #if !targetEnvironment(simulator)
+    networks.append(("GPU", try StemSeparatorMPSGraphNetwork(weights: weights)))
+    #endif
+    networks.append(("CPU", StemSeparatorAccelerateNetwork(weights: weights)))
     let count = frames * bins * 2
-    let outputs = (0..<4).map { _ in UnsafeMutableBufferPointer<Float>.allocate(capacity: count) }
-    defer { outputs.forEach { $0.deallocate() } }
-    var finished: [Int] = []
-    try input.withUnsafeBufferPointer {
-        try network.estimate(magnitudes: $0, frames: frames, bins: bins, into: outputs) { finished.append($0) }
-    }
-    check("the network reports each stem as it finishes", finished == [0, 1, 2, 3])
-    for (index, stem) in StemSeparatorModel.stems.enumerated() {
-        let expected = try array(stem.rawValue)
-        var d = Difference()
-        var peak = 0.0
-        for i in 0..<count {
-            d.add(Double(expected[i]), Double(outputs[index][i]))
-            peak = max(peak, Double(abs(expected[i])))
-        }
-        check("\(stem.rawValue) network equals TensorFlow on \(frames) × \(bins) × 2",
-              d.decibels >= Tolerance.networkDB,
-              "signal-to-difference \(fmt(d.decibels)) dB, largest error \(sci(d.largest)) of peak \(fmt(peak, 1)); enforced ≥ \(fmt(Tolerance.networkDB)) dB")
-        if let rounding = fixture.float32CheckpointVsShippedWeightsDB[stem.rawValue] {
-            note("float16 kernels cost this network \(fmt(rounding)) dB against the float32 checkpoint (TensorFlow, same input)")
-        }
-    }
-
-    // Running again and again must not pile up memory.
-    for _ in 0..<3 {
-        try input.withUnsafeBufferPointer { try network.estimate(magnitudes: $0, frames: frames, bins: bins, into: outputs) { _ in } }
-    }
-    let before = footprintBytes()
-    for _ in 0..<12 {
-        try input.withUnsafeBufferPointer { try network.estimate(magnitudes: $0, frames: frames, bins: bins, into: outputs) { _ in } }
-    }
-    let growth = Double(footprintBytes() - before) / 1e6
-    check("twelve more runs of the networks do not accumulate memory", growth <= Tolerance.memoryGrowthMB,
-          "footprint grew \(fmt(growth)) MB; enforced ≤ \(fmt(Tolerance.memoryGrowthMB)) MB")
-
-    var refused = false
-    do {
+    var estimates: [String: [[Float]]] = [:]
+    for (name, network) in networks {
+        note(network.summary)
+        let outputs = (0..<4).map { _ in UnsafeMutableBufferPointer<Float>.allocate(capacity: count) }
+        defer { outputs.forEach { $0.deallocate() } }
+        var finished: [Int] = []
         try input.withUnsafeBufferPointer {
-            try network.estimate(magnitudes: UnsafeBufferPointer(rebasing: $0[0..<100 * bins * 2]), frames: 100, bins: bins,
-                                 into: outputs.map { UnsafeMutableBufferPointer(rebasing: $0[0..<100 * bins * 2]) }) { _ in }
+            try network.estimate(magnitudes: $0, frames: frames, bins: bins, into: outputs) { finished.append($0) }
         }
-    } catch StemSeparatorNetworkError.unsupportedSize {
-        refused = true
+        check("\(name): the network reports each stem as it finishes", finished == [0, 1, 2, 3])
+        estimates[name] = outputs.map { Array($0) }
+        for (index, stem) in StemSeparatorModel.stems.enumerated() {
+            let expected = try array(stem.rawValue)
+            var d = Difference()
+            var peak = 0.0
+            for i in 0..<count {
+                d.add(Double(expected[i]), Double(outputs[index][i]))
+                peak = max(peak, Double(abs(expected[i])))
+            }
+            check("\(name): \(stem.rawValue) network equals TensorFlow on \(frames) × \(bins) × 2",
+                  d.decibels >= Tolerance.networkDB,
+                  "signal-to-difference \(fmt(d.decibels)) dB, largest error \(sci(d.largest)) of peak \(fmt(peak, 1)); enforced ≥ \(fmt(Tolerance.networkDB)) dB")
+            if name == networks[0].name, let rounding = fixture.float32CheckpointVsShippedWeightsDB[stem.rawValue] {
+                note("float16 kernels cost this network \(fmt(rounding)) dB against the float32 checkpoint (TensorFlow, same input)")
+            }
+        }
+
+        // Running again and again must not pile up memory.
+        for _ in 0..<3 {
+            try input.withUnsafeBufferPointer { try network.estimate(magnitudes: $0, frames: frames, bins: bins, into: outputs) { _ in } }
+        }
+        let before = footprintBytes()
+        for _ in 0..<12 {
+            try input.withUnsafeBufferPointer { try network.estimate(magnitudes: $0, frames: frames, bins: bins, into: outputs) { _ in } }
+        }
+        let growth = Double(footprintBytes() - before) / 1e6
+        check("\(name): twelve more runs of the networks do not accumulate memory", growth <= Tolerance.memoryGrowthMB,
+              "footprint grew \(fmt(growth)) MB; enforced ≤ \(fmt(Tolerance.memoryGrowthMB)) MB")
+
+        var refused = false
+        do {
+            try input.withUnsafeBufferPointer {
+                try network.estimate(magnitudes: UnsafeBufferPointer(rebasing: $0[0..<100 * bins * 2]), frames: 100, bins: bins,
+                                     into: outputs.map { UnsafeMutableBufferPointer(rebasing: $0[0..<100 * bins * 2]) }) { _ in }
+            }
+        } catch StemSeparatorNetworkError.unsupportedSize {
+            refused = true
+        }
+        check("\(name): a block that is not a multiple of 64 frames is refused", refused)
     }
-    check("a block that is not a multiple of 64 frames is refused", refused)
+
+    if let gpu = estimates["GPU"], let cpu = estimates["CPU"] {
+        var worst = Double.infinity
+        for index in 0..<4 {
+            var d = Difference()
+            for i in 0..<count { d.add(Double(gpu[index][i]), Double(cpu[index][i])) }
+            worst = min(worst, d.decibels)
+        }
+        check("the CPU networks equal the GPU networks", worst >= Tolerance.executorAgreementDB,
+              "worst stem \(fmt(worst)) dB; enforced ≥ \(fmt(Tolerance.executorAgreementDB)) dB")
+    }
 }
 
 func testReader(_ context: Context, clipSamples: [Int16], clip: Stereo) throws {
@@ -1308,8 +1398,10 @@ func testEndToEnd(_ context: Context, clipSamples: [Int16], clip: Stereo) throws
             progress.withValue { $0.append(value) }
         }
     }
-    note("\(output.network); weights and graphs ready in \(fmt(output.loadSeconds, 2)) s, "
+    note("\(output.network); weights and networks ready in \(fmt(output.loadSeconds, 2)) s, "
         + "\(fmt(Double(samples) / 44_100, 1)) s of audio separated in \(fmt(output.totalSeconds - output.loadSeconds, 2)) s")
+    check("left to choose, the separator runs the networks on the GPU, and in the iOS Simulator on the CPU",
+          output.network.hasPrefix(graphAvailable ? "Metal Performance Shaders Graph" : "Accelerate"), output.network)
 
     let values = progress.current
     check("the async API reports rising progress that ends at 1",
@@ -1433,6 +1525,35 @@ func testEndToEnd(_ context: Context, clipSamples: [Int16], clip: Stereo) throws
           "Swift \(fmt(againstRaw.decibels, 2)) dB, Separator \(fmt(fixture.python.separatorSumVsInputDB, 2)) dB; "
               + "enforced within \(fmt(Tolerance.sumAgreementDB, 1)) dB")
 
+    // The same clip with the CPU executor asked for by name.
+    if graphAvailable {
+        var cpuOptions = context.options(.float32)
+        cpuOptions.executor = .cpu
+        let cpuDirectory = context.scratch.appendingPathComponent("stems-cpu")
+        let cpuOutput = try StemSeparator.separateBlocking(audioFile: clipURL, into: cpuDirectory, options: cpuOptions)
+        note("\(cpuOutput.network); weights ready in \(fmt(cpuOutput.loadSeconds, 2)) s, "
+            + "\(fmt(Double(samples) / 44_100, 1)) s of audio separated in \(fmt(cpuOutput.totalSeconds - cpuOutput.loadSeconds, 2)) s")
+        check("asked for the CPU executor, the separator uses it", cpuOutput.network.hasPrefix("Accelerate"), cpuOutput.network)
+        for (index, stem) in StemSeparatorModel.stems.enumerated() {
+            let decoded = try readAudio(cpuDirectory.appendingPathComponent(stem.fileName))
+            let d = difference(references[index], decoded.audio)
+            let sameWeights = fixture.python.shippedWeightsVsSeparatorDB[stem.rawValue] ?? .nan
+            let worst = worstWindow(references[index], decoded.audio)
+            check("CPU executor: \(stem.rawValue) against Separator",
+                  decoded.audio.count == samples && d.decibels >= Tolerance.endToEndDB
+                      && abs(d.decibels - sameWeights) <= Tolerance.endToEndAgreementDB
+                      && worst.dbfs <= Tolerance.worstWindowDBFS,
+                  "signal-to-difference \(fmt(d.decibels)) dB (Python with the same weight files \(fmt(sameWeights)) dB), "
+                      + "loudest 1024-sample difference \(fmt(worst.dbfs)) dBFS; enforced ≥ \(fmt(Tolerance.endToEndDB)) dB, "
+                      + "within \(fmt(Tolerance.endToEndAgreementDB)) dB, ≤ \(fmt(Tolerance.worstWindowDBFS)) dBFS")
+            let executors = difference(stems[index], decoded.audio)
+            check("CPU executor: \(stem.rawValue) equals the GPU executor's stem",
+                  executors.decibels >= Tolerance.executorAgreementDB,
+                  "signal-to-difference \(fmt(executors.decibels)) dB, largest difference \(sci(executors.largest)); "
+                      + "enforced ≥ \(fmt(Tolerance.executorAgreementDB)) dB")
+        }
+    }
+
     // The default 16-bit files, through the blocking entry point.
     let pcmDirectory = context.scratch.appendingPathComponent("stems-pcm16")
     try FileManager.default.createDirectory(at: pcmDirectory, withIntermediateDirectories: true)
@@ -1492,6 +1613,18 @@ func testFailuresAndCancellation(_ context: Context, clipSamples: [Int16]) throw
     if case .some(StemSeparator.Failure.unreadableAudio) = error { isEmpty = true }
     check("a file with no audio is refused and leaves no files",
           isEmpty && ((try? manager.contentsOfDirectory(atPath: out.path)) ?? []).isEmpty, "\(String(describing: error))")
+
+    if !graphAvailable {
+        // Metal Performance Shaders Graph would raise an Objective-C exception
+        // here; the separator has to refuse before touching it.
+        var gpuOptions = context.options(.pcm16)
+        gpuOptions.executor = .gpu
+        error = attempt(clipURL, out, gpuOptions)
+        var refused = false
+        if case .some(StemSeparatorNetworkError.graphUnavailableInSimulator) = error { refused = true }
+        check("in the iOS Simulator, asking for the GPU executor is refused with an error and leaves no files",
+              refused && ((try? manager.contentsOfDirectory(atPath: out.path)) ?? []).isEmpty, "\(String(describing: error))")
+    }
 
     // Cancel as soon as the first progress value arrives.
     let directory = context.scratch.appendingPathComponent("cancelled")
@@ -1563,7 +1696,9 @@ func measureSeparate(_ context: Context, audio: URL, directory: URL, format: Ste
     let megabyte = 1e6
     let before = footprintBytes()
     let peak = Locked<Int>(0)
-    let options = context.options(format)
+    var chosen = context.options(format)
+    chosen.executor = try environmentExecutor()
+    let options = chosen
     let started = Date()
     let output = try waitFor {
         try await StemSeparator.separate(audioFile: audio, into: directory, options: options) { _ in
@@ -1579,7 +1714,7 @@ func measureSeparate(_ context: Context, audio: URL, directory: URL, format: Ste
     print("network          \(output.network)")
     print("gpu memory       \(fmt(Double(metalDevice.currentAllocatedSize) / megabyte)) MB allocated on \(metalDevice.name) by this process after the run")
     print("wall time        \(fmt(wall, 2)) s in all = \(fmt(seconds / wall, 1)) × real time")
-    print("  load           \(fmt(output.loadSeconds, 2)) s (weights read and widened, four graphs compiled)")
+    print("  load           \(fmt(output.loadSeconds, 2)) s (weights read and widened, networks made ready)")
     print("  decode         \(fmt(s.readSeconds, 2)) s")
     print("  stft           \(fmt(s.forwardSeconds, 2)) s")
     print("  networks       \(fmt(s.networkSeconds, 2)) s")
@@ -1598,9 +1733,19 @@ func measureMemory(_ context: Context) throws {
     func megabytes() -> String { fmt(Double(footprintBytes()) / 1e6) + " MB" }
     print("start                                         \(megabytes())")
     let weights = try StemSeparatorWeights(directory: context.weightsDirectory)
-    let network = try StemSeparatorMPSGraphNetwork(weights: weights)
-    try network.prepare(frames: StemSeparatorModel.segmentFrames, bins: StemSeparatorModel.frequencyBins)
-    print("four graphs compiled (weights inside them)    \(megabytes())")
+    let network: StemSeparatorNetwork
+    let executor = try environmentExecutor()
+    if executor == .cpu || (executor == .automatic && !StemSeparatorMPSGraphNetwork.isSupported) {
+        let cpu = StemSeparatorAccelerateNetwork(weights: weights)
+        try cpu.prepare(frames: StemSeparatorModel.segmentFrames, bins: StemSeparatorModel.frequencyBins)
+        network = cpu
+    } else {
+        let gpu = try StemSeparatorMPSGraphNetwork(weights: weights)
+        try gpu.prepare(frames: StemSeparatorModel.segmentFrames, bins: StemSeparatorModel.frequencyBins)
+        network = gpu
+    }
+    print(network.summary)
+    print("four networks ready (weights inside them)     \(megabytes())")
     let pipeline = StemSeparationPipeline(network: network)
     print("pipeline allocated (\(fmt(Double(StemSeparationPipeline.workBufferBytes) / 1e6)) MB of buffers)       \(megabytes())")
     var noise = Noise(state: 9)
