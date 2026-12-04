@@ -982,6 +982,20 @@ func testStreaming(_ clip: Stereo) throws {
     // No audio at all.
     let empty = try runPipeline(pattern, Stereo(left: [], right: []))
     check("an empty source gives no samples and no error", empty.statistics.sampleCount == 0 && empty.stems.allSatisfy { $0.count == 0 })
+
+    // A network that goes wrong must not reach the files as NaN.
+    let poisoned = StemSeparationPipeline(network: PatternNetwork { stem, frame, bin, _ in
+        stem == 2 && frame == 7 && bin == 100 ? .nan : 1
+    })
+    var caught = "no error"
+    do {
+        _ = try runPipeline(poisoned, clip.prefix(30_000))
+    } catch StemSeparator.Failure.nonFiniteOutput(let stem) {
+        caught = "nonFiniteOutput(\(stem.rawValue))"
+    } catch {
+        caught = "\(error)"
+    }
+    check("one NaN from a network stops the run instead of being written", caught.hasPrefix("nonFiniteOutput"), caught)
 }
 
 func testStreamingMemory() throws {

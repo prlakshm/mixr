@@ -189,7 +189,8 @@ nonisolated enum StemSeparatorGraphLayers {
     }
 }
 
-/// The four U-Nets compiled for the GPU, float32.
+/// The four U-Nets compiled for the GPU, float32. One instance serves one
+/// separation at a time; it is not safe to share between threads.
 nonisolated final class StemSeparatorMPSGraphNetwork: StemSeparatorNetwork {
 
     private nonisolated struct Size: Hashable {
