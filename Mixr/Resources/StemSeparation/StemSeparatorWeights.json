@@ -1,0 +1,3315 @@
+{
+ "byteOrder": "little",
+ "float16MinimumElements": 100000,
+ "format": "mixr.stem-weights.v1",
+ "instruments": [
+  {
+   "byteCount": 19842844,
+   "file": "StemSeparatorWeights-vocals.bin",
+   "name": "vocals",
+   "sha256": "f67f1d194fbe05d3625d5c9edc6698dff7d50921f1edddbc7dcb5031f068fb3c",
+   "tensors": [
+    {
+     "count": 800,
+     "dtype": "float32",
+     "layout": "HWIO",
+     "name": "enc1.kernel",
+     "offset": 0,
+     "shape": [
+      5,
+      5,
+      2,
+      16
+     ],
+     "source": "conv2d/kernel"
+    },
+    {
+     "count": 16,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc1.bias",
+     "offset": 3200,
+     "shape": [
+      16
+     ],
+     "source": "conv2d/bias"
+    },
+    {
+     "count": 16,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc1.bn.gamma",
+     "offset": 3264,
+     "shape": [
+      16
+     ],
+     "source": "batch_normalization/gamma"
+    },
+    {
+     "count": 16,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc1.bn.beta",
+     "offset": 3328,
+     "shape": [
+      16
+     ],
+     "source": "batch_normalization/beta"
+    },
+    {
+     "count": 16,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc1.bn.mean",
+     "offset": 3392,
+     "shape": [
+      16
+     ],
+     "source": "batch_normalization/moving_mean"
+    },
+    {
+     "count": 16,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc1.bn.variance",
+     "offset": 3456,
+     "shape": [
+      16
+     ],
+     "source": "batch_normalization/moving_variance"
+    },
+    {
+     "count": 12800,
+     "dtype": "float32",
+     "layout": "HWIO",
+     "name": "enc2.kernel",
+     "offset": 3520,
+     "shape": [
+      5,
+      5,
+      16,
+      32
+     ],
+     "source": "conv2d_1/kernel"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc2.bias",
+     "offset": 54720,
+     "shape": [
+      32
+     ],
+     "source": "conv2d_1/bias"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc2.bn.gamma",
+     "offset": 54848,
+     "shape": [
+      32
+     ],
+     "source": "batch_normalization_1/gamma"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc2.bn.beta",
+     "offset": 54976,
+     "shape": [
+      32
+     ],
+     "source": "batch_normalization_1/beta"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc2.bn.mean",
+     "offset": 55104,
+     "shape": [
+      32
+     ],
+     "source": "batch_normalization_1/moving_mean"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc2.bn.variance",
+     "offset": 55232,
+     "shape": [
+      32
+     ],
+     "source": "batch_normalization_1/moving_variance"
+    },
+    {
+     "count": 51200,
+     "dtype": "float32",
+     "layout": "HWIO",
+     "name": "enc3.kernel",
+     "offset": 55360,
+     "shape": [
+      5,
+      5,
+      32,
+      64
+     ],
+     "source": "conv2d_2/kernel"
+    },
+    {
+     "count": 64,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc3.bias",
+     "offset": 260160,
+     "shape": [
+      64
+     ],
+     "source": "conv2d_2/bias"
+    },
+    {
+     "count": 64,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc3.bn.gamma",
+     "offset": 260416,
+     "shape": [
+      64
+     ],
+     "source": "batch_normalization_2/gamma"
+    },
+    {
+     "count": 64,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc3.bn.beta",
+     "offset": 260672,
+     "shape": [
+      64
+     ],
+     "source": "batch_normalization_2/beta"
+    },
+    {
+     "count": 64,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc3.bn.mean",
+     "offset": 260928,
+     "shape": [
+      64
+     ],
+     "source": "batch_normalization_2/moving_mean"
+    },
+    {
+     "count": 64,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc3.bn.variance",
+     "offset": 261184,
+     "shape": [
+      64
+     ],
+     "source": "batch_normalization_2/moving_variance"
+    },
+    {
+     "count": 204800,
+     "dtype": "float16",
+     "layout": "HWIO",
+     "name": "enc4.kernel",
+     "offset": 261440,
+     "shape": [
+      5,
+      5,
+      64,
+      128
+     ],
+     "source": "conv2d_3/kernel"
+    },
+    {
+     "count": 128,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc4.bias",
+     "offset": 671040,
+     "shape": [
+      128
+     ],
+     "source": "conv2d_3/bias"
+    },
+    {
+     "count": 128,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc4.bn.gamma",
+     "offset": 671552,
+     "shape": [
+      128
+     ],
+     "source": "batch_normalization_3/gamma"
+    },
+    {
+     "count": 128,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc4.bn.beta",
+     "offset": 672064,
+     "shape": [
+      128
+     ],
+     "source": "batch_normalization_3/beta"
+    },
+    {
+     "count": 128,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc4.bn.mean",
+     "offset": 672576,
+     "shape": [
+      128
+     ],
+     "source": "batch_normalization_3/moving_mean"
+    },
+    {
+     "count": 128,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc4.bn.variance",
+     "offset": 673088,
+     "shape": [
+      128
+     ],
+     "source": "batch_normalization_3/moving_variance"
+    },
+    {
+     "count": 819200,
+     "dtype": "float16",
+     "layout": "HWIO",
+     "name": "enc5.kernel",
+     "offset": 673600,
+     "shape": [
+      5,
+      5,
+      128,
+      256
+     ],
+     "source": "conv2d_4/kernel"
+    },
+    {
+     "count": 256,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc5.bias",
+     "offset": 2312000,
+     "shape": [
+      256
+     ],
+     "source": "conv2d_4/bias"
+    },
+    {
+     "count": 256,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc5.bn.gamma",
+     "offset": 2313024,
+     "shape": [
+      256
+     ],
+     "source": "batch_normalization_4/gamma"
+    },
+    {
+     "count": 256,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc5.bn.beta",
+     "offset": 2314048,
+     "shape": [
+      256
+     ],
+     "source": "batch_normalization_4/beta"
+    },
+    {
+     "count": 256,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc5.bn.mean",
+     "offset": 2315072,
+     "shape": [
+      256
+     ],
+     "source": "batch_normalization_4/moving_mean"
+    },
+    {
+     "count": 256,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc5.bn.variance",
+     "offset": 2316096,
+     "shape": [
+      256
+     ],
+     "source": "batch_normalization_4/moving_variance"
+    },
+    {
+     "count": 3276800,
+     "dtype": "float16",
+     "layout": "HWIO",
+     "name": "enc6.kernel",
+     "offset": 2317120,
+     "shape": [
+      5,
+      5,
+      256,
+      512
+     ],
+     "source": "conv2d_5/kernel"
+    },
+    {
+     "count": 512,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc6.bias",
+     "offset": 8870720,
+     "shape": [
+      512
+     ],
+     "source": "conv2d_5/bias"
+    },
+    {
+     "count": 3276800,
+     "dtype": "float16",
+     "layout": "HWOI",
+     "name": "dec1.kernel",
+     "offset": 8872768,
+     "shape": [
+      5,
+      5,
+      256,
+      512
+     ],
+     "source": "conv2d_transpose/kernel"
+    },
+    {
+     "count": 256,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec1.bias",
+     "offset": 15426368,
+     "shape": [
+      256
+     ],
+     "source": "conv2d_transpose/bias"
+    },
+    {
+     "count": 256,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec1.bn.gamma",
+     "offset": 15427392,
+     "shape": [
+      256
+     ],
+     "source": "batch_normalization_6/gamma"
+    },
+    {
+     "count": 256,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec1.bn.beta",
+     "offset": 15428416,
+     "shape": [
+      256
+     ],
+     "source": "batch_normalization_6/beta"
+    },
+    {
+     "count": 256,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec1.bn.mean",
+     "offset": 15429440,
+     "shape": [
+      256
+     ],
+     "source": "batch_normalization_6/moving_mean"
+    },
+    {
+     "count": 256,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec1.bn.variance",
+     "offset": 15430464,
+     "shape": [
+      256
+     ],
+     "source": "batch_normalization_6/moving_variance"
+    },
+    {
+     "count": 1638400,
+     "dtype": "float16",
+     "layout": "HWOI",
+     "name": "dec2.kernel",
+     "offset": 15431488,
+     "shape": [
+      5,
+      5,
+      128,
+      512
+     ],
+     "source": "conv2d_transpose_1/kernel"
+    },
+    {
+     "count": 128,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec2.bias",
+     "offset": 18708288,
+     "shape": [
+      128
+     ],
+     "source": "conv2d_transpose_1/bias"
+    },
+    {
+     "count": 128,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec2.bn.gamma",
+     "offset": 18708800,
+     "shape": [
+      128
+     ],
+     "source": "batch_normalization_7/gamma"
+    },
+    {
+     "count": 128,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec2.bn.beta",
+     "offset": 18709312,
+     "shape": [
+      128
+     ],
+     "source": "batch_normalization_7/beta"
+    },
+    {
+     "count": 128,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec2.bn.mean",
+     "offset": 18709824,
+     "shape": [
+      128
+     ],
+     "source": "batch_normalization_7/moving_mean"
+    },
+    {
+     "count": 128,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec2.bn.variance",
+     "offset": 18710336,
+     "shape": [
+      128
+     ],
+     "source": "batch_normalization_7/moving_variance"
+    },
+    {
+     "count": 409600,
+     "dtype": "float16",
+     "layout": "HWOI",
+     "name": "dec3.kernel",
+     "offset": 18710848,
+     "shape": [
+      5,
+      5,
+      64,
+      256
+     ],
+     "source": "conv2d_transpose_2/kernel"
+    },
+    {
+     "count": 64,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec3.bias",
+     "offset": 19530048,
+     "shape": [
+      64
+     ],
+     "source": "conv2d_transpose_2/bias"
+    },
+    {
+     "count": 64,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec3.bn.gamma",
+     "offset": 19530304,
+     "shape": [
+      64
+     ],
+     "source": "batch_normalization_8/gamma"
+    },
+    {
+     "count": 64,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec3.bn.beta",
+     "offset": 19530560,
+     "shape": [
+      64
+     ],
+     "source": "batch_normalization_8/beta"
+    },
+    {
+     "count": 64,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec3.bn.mean",
+     "offset": 19530816,
+     "shape": [
+      64
+     ],
+     "source": "batch_normalization_8/moving_mean"
+    },
+    {
+     "count": 64,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec3.bn.variance",
+     "offset": 19531072,
+     "shape": [
+      64
+     ],
+     "source": "batch_normalization_8/moving_variance"
+    },
+    {
+     "count": 102400,
+     "dtype": "float16",
+     "layout": "HWOI",
+     "name": "dec4.kernel",
+     "offset": 19531328,
+     "shape": [
+      5,
+      5,
+      32,
+      128
+     ],
+     "source": "conv2d_transpose_3/kernel"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec4.bias",
+     "offset": 19736128,
+     "shape": [
+      32
+     ],
+     "source": "conv2d_transpose_3/bias"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec4.bn.gamma",
+     "offset": 19736256,
+     "shape": [
+      32
+     ],
+     "source": "batch_normalization_9/gamma"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec4.bn.beta",
+     "offset": 19736384,
+     "shape": [
+      32
+     ],
+     "source": "batch_normalization_9/beta"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec4.bn.mean",
+     "offset": 19736512,
+     "shape": [
+      32
+     ],
+     "source": "batch_normalization_9/moving_mean"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec4.bn.variance",
+     "offset": 19736640,
+     "shape": [
+      32
+     ],
+     "source": "batch_normalization_9/moving_variance"
+    },
+    {
+     "count": 25600,
+     "dtype": "float32",
+     "layout": "HWOI",
+     "name": "dec5.kernel",
+     "offset": 19736768,
+     "shape": [
+      5,
+      5,
+      16,
+      64
+     ],
+     "source": "conv2d_transpose_4/kernel"
+    },
+    {
+     "count": 16,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec5.bias",
+     "offset": 19839168,
+     "shape": [
+      16
+     ],
+     "source": "conv2d_transpose_4/bias"
+    },
+    {
+     "count": 16,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec5.bn.gamma",
+     "offset": 19839232,
+     "shape": [
+      16
+     ],
+     "source": "batch_normalization_10/gamma"
+    },
+    {
+     "count": 16,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec5.bn.beta",
+     "offset": 19839296,
+     "shape": [
+      16
+     ],
+     "source": "batch_normalization_10/beta"
+    },
+    {
+     "count": 16,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec5.bn.mean",
+     "offset": 19839360,
+     "shape": [
+      16
+     ],
+     "source": "batch_normalization_10/moving_mean"
+    },
+    {
+     "count": 16,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec5.bn.variance",
+     "offset": 19839424,
+     "shape": [
+      16
+     ],
+     "source": "batch_normalization_10/moving_variance"
+    },
+    {
+     "count": 800,
+     "dtype": "float32",
+     "layout": "HWOI",
+     "name": "dec6.kernel",
+     "offset": 19839488,
+     "shape": [
+      5,
+      5,
+      1,
+      32
+     ],
+     "source": "conv2d_transpose_5/kernel"
+    },
+    {
+     "count": 1,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec6.bias",
+     "offset": 19842688,
+     "shape": [
+      1
+     ],
+     "source": "conv2d_transpose_5/bias"
+    },
+    {
+     "count": 1,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec6.bn.gamma",
+     "offset": 19842692,
+     "shape": [
+      1
+     ],
+     "source": "batch_normalization_11/gamma"
+    },
+    {
+     "count": 1,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec6.bn.beta",
+     "offset": 19842696,
+     "shape": [
+      1
+     ],
+     "source": "batch_normalization_11/beta"
+    },
+    {
+     "count": 1,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec6.bn.mean",
+     "offset": 19842700,
+     "shape": [
+      1
+     ],
+     "source": "batch_normalization_11/moving_mean"
+    },
+    {
+     "count": 1,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec6.bn.variance",
+     "offset": 19842704,
+     "shape": [
+      1
+     ],
+     "source": "batch_normalization_11/moving_variance"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "HWIO",
+     "name": "out.kernel",
+     "offset": 19842708,
+     "shape": [
+      4,
+      4,
+      1,
+      2
+     ],
+     "source": "conv2d_6/kernel"
+    },
+    {
+     "count": 2,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "out.bias",
+     "offset": 19842836,
+     "shape": [
+      2
+     ],
+     "source": "conv2d_6/bias"
+    }
+   ],
+   "unusedCheckpointVariables": [
+    "batch_normalization_5/gamma",
+    "batch_normalization_5/beta",
+    "batch_normalization_5/moving_mean",
+    "batch_normalization_5/moving_variance"
+   ]
+  },
+  {
+   "byteCount": 19842844,
+   "file": "StemSeparatorWeights-drums.bin",
+   "name": "drums",
+   "sha256": "766828a0f94d1b460001e1942955a29616d93a60fbaffe525480ff83f5b0ea9e",
+   "tensors": [
+    {
+     "count": 800,
+     "dtype": "float32",
+     "layout": "HWIO",
+     "name": "enc1.kernel",
+     "offset": 0,
+     "shape": [
+      5,
+      5,
+      2,
+      16
+     ],
+     "source": "conv2d_7/kernel"
+    },
+    {
+     "count": 16,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc1.bias",
+     "offset": 3200,
+     "shape": [
+      16
+     ],
+     "source": "conv2d_7/bias"
+    },
+    {
+     "count": 16,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc1.bn.gamma",
+     "offset": 3264,
+     "shape": [
+      16
+     ],
+     "source": "batch_normalization_12/gamma"
+    },
+    {
+     "count": 16,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc1.bn.beta",
+     "offset": 3328,
+     "shape": [
+      16
+     ],
+     "source": "batch_normalization_12/beta"
+    },
+    {
+     "count": 16,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc1.bn.mean",
+     "offset": 3392,
+     "shape": [
+      16
+     ],
+     "source": "batch_normalization_12/moving_mean"
+    },
+    {
+     "count": 16,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc1.bn.variance",
+     "offset": 3456,
+     "shape": [
+      16
+     ],
+     "source": "batch_normalization_12/moving_variance"
+    },
+    {
+     "count": 12800,
+     "dtype": "float32",
+     "layout": "HWIO",
+     "name": "enc2.kernel",
+     "offset": 3520,
+     "shape": [
+      5,
+      5,
+      16,
+      32
+     ],
+     "source": "conv2d_8/kernel"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc2.bias",
+     "offset": 54720,
+     "shape": [
+      32
+     ],
+     "source": "conv2d_8/bias"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc2.bn.gamma",
+     "offset": 54848,
+     "shape": [
+      32
+     ],
+     "source": "batch_normalization_13/gamma"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc2.bn.beta",
+     "offset": 54976,
+     "shape": [
+      32
+     ],
+     "source": "batch_normalization_13/beta"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc2.bn.mean",
+     "offset": 55104,
+     "shape": [
+      32
+     ],
+     "source": "batch_normalization_13/moving_mean"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc2.bn.variance",
+     "offset": 55232,
+     "shape": [
+      32
+     ],
+     "source": "batch_normalization_13/moving_variance"
+    },
+    {
+     "count": 51200,
+     "dtype": "float32",
+     "layout": "HWIO",
+     "name": "enc3.kernel",
+     "offset": 55360,
+     "shape": [
+      5,
+      5,
+      32,
+      64
+     ],
+     "source": "conv2d_9/kernel"
+    },
+    {
+     "count": 64,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc3.bias",
+     "offset": 260160,
+     "shape": [
+      64
+     ],
+     "source": "conv2d_9/bias"
+    },
+    {
+     "count": 64,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc3.bn.gamma",
+     "offset": 260416,
+     "shape": [
+      64
+     ],
+     "source": "batch_normalization_14/gamma"
+    },
+    {
+     "count": 64,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc3.bn.beta",
+     "offset": 260672,
+     "shape": [
+      64
+     ],
+     "source": "batch_normalization_14/beta"
+    },
+    {
+     "count": 64,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc3.bn.mean",
+     "offset": 260928,
+     "shape": [
+      64
+     ],
+     "source": "batch_normalization_14/moving_mean"
+    },
+    {
+     "count": 64,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc3.bn.variance",
+     "offset": 261184,
+     "shape": [
+      64
+     ],
+     "source": "batch_normalization_14/moving_variance"
+    },
+    {
+     "count": 204800,
+     "dtype": "float16",
+     "layout": "HWIO",
+     "name": "enc4.kernel",
+     "offset": 261440,
+     "shape": [
+      5,
+      5,
+      64,
+      128
+     ],
+     "source": "conv2d_10/kernel"
+    },
+    {
+     "count": 128,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc4.bias",
+     "offset": 671040,
+     "shape": [
+      128
+     ],
+     "source": "conv2d_10/bias"
+    },
+    {
+     "count": 128,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc4.bn.gamma",
+     "offset": 671552,
+     "shape": [
+      128
+     ],
+     "source": "batch_normalization_15/gamma"
+    },
+    {
+     "count": 128,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc4.bn.beta",
+     "offset": 672064,
+     "shape": [
+      128
+     ],
+     "source": "batch_normalization_15/beta"
+    },
+    {
+     "count": 128,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc4.bn.mean",
+     "offset": 672576,
+     "shape": [
+      128
+     ],
+     "source": "batch_normalization_15/moving_mean"
+    },
+    {
+     "count": 128,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc4.bn.variance",
+     "offset": 673088,
+     "shape": [
+      128
+     ],
+     "source": "batch_normalization_15/moving_variance"
+    },
+    {
+     "count": 819200,
+     "dtype": "float16",
+     "layout": "HWIO",
+     "name": "enc5.kernel",
+     "offset": 673600,
+     "shape": [
+      5,
+      5,
+      128,
+      256
+     ],
+     "source": "conv2d_11/kernel"
+    },
+    {
+     "count": 256,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc5.bias",
+     "offset": 2312000,
+     "shape": [
+      256
+     ],
+     "source": "conv2d_11/bias"
+    },
+    {
+     "count": 256,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc5.bn.gamma",
+     "offset": 2313024,
+     "shape": [
+      256
+     ],
+     "source": "batch_normalization_16/gamma"
+    },
+    {
+     "count": 256,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc5.bn.beta",
+     "offset": 2314048,
+     "shape": [
+      256
+     ],
+     "source": "batch_normalization_16/beta"
+    },
+    {
+     "count": 256,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc5.bn.mean",
+     "offset": 2315072,
+     "shape": [
+      256
+     ],
+     "source": "batch_normalization_16/moving_mean"
+    },
+    {
+     "count": 256,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc5.bn.variance",
+     "offset": 2316096,
+     "shape": [
+      256
+     ],
+     "source": "batch_normalization_16/moving_variance"
+    },
+    {
+     "count": 3276800,
+     "dtype": "float16",
+     "layout": "HWIO",
+     "name": "enc6.kernel",
+     "offset": 2317120,
+     "shape": [
+      5,
+      5,
+      256,
+      512
+     ],
+     "source": "conv2d_12/kernel"
+    },
+    {
+     "count": 512,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc6.bias",
+     "offset": 8870720,
+     "shape": [
+      512
+     ],
+     "source": "conv2d_12/bias"
+    },
+    {
+     "count": 3276800,
+     "dtype": "float16",
+     "layout": "HWOI",
+     "name": "dec1.kernel",
+     "offset": 8872768,
+     "shape": [
+      5,
+      5,
+      256,
+      512
+     ],
+     "source": "conv2d_transpose_6/kernel"
+    },
+    {
+     "count": 256,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec1.bias",
+     "offset": 15426368,
+     "shape": [
+      256
+     ],
+     "source": "conv2d_transpose_6/bias"
+    },
+    {
+     "count": 256,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec1.bn.gamma",
+     "offset": 15427392,
+     "shape": [
+      256
+     ],
+     "source": "batch_normalization_18/gamma"
+    },
+    {
+     "count": 256,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec1.bn.beta",
+     "offset": 15428416,
+     "shape": [
+      256
+     ],
+     "source": "batch_normalization_18/beta"
+    },
+    {
+     "count": 256,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec1.bn.mean",
+     "offset": 15429440,
+     "shape": [
+      256
+     ],
+     "source": "batch_normalization_18/moving_mean"
+    },
+    {
+     "count": 256,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec1.bn.variance",
+     "offset": 15430464,
+     "shape": [
+      256
+     ],
+     "source": "batch_normalization_18/moving_variance"
+    },
+    {
+     "count": 1638400,
+     "dtype": "float16",
+     "layout": "HWOI",
+     "name": "dec2.kernel",
+     "offset": 15431488,
+     "shape": [
+      5,
+      5,
+      128,
+      512
+     ],
+     "source": "conv2d_transpose_7/kernel"
+    },
+    {
+     "count": 128,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec2.bias",
+     "offset": 18708288,
+     "shape": [
+      128
+     ],
+     "source": "conv2d_transpose_7/bias"
+    },
+    {
+     "count": 128,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec2.bn.gamma",
+     "offset": 18708800,
+     "shape": [
+      128
+     ],
+     "source": "batch_normalization_19/gamma"
+    },
+    {
+     "count": 128,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec2.bn.beta",
+     "offset": 18709312,
+     "shape": [
+      128
+     ],
+     "source": "batch_normalization_19/beta"
+    },
+    {
+     "count": 128,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec2.bn.mean",
+     "offset": 18709824,
+     "shape": [
+      128
+     ],
+     "source": "batch_normalization_19/moving_mean"
+    },
+    {
+     "count": 128,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec2.bn.variance",
+     "offset": 18710336,
+     "shape": [
+      128
+     ],
+     "source": "batch_normalization_19/moving_variance"
+    },
+    {
+     "count": 409600,
+     "dtype": "float16",
+     "layout": "HWOI",
+     "name": "dec3.kernel",
+     "offset": 18710848,
+     "shape": [
+      5,
+      5,
+      64,
+      256
+     ],
+     "source": "conv2d_transpose_8/kernel"
+    },
+    {
+     "count": 64,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec3.bias",
+     "offset": 19530048,
+     "shape": [
+      64
+     ],
+     "source": "conv2d_transpose_8/bias"
+    },
+    {
+     "count": 64,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec3.bn.gamma",
+     "offset": 19530304,
+     "shape": [
+      64
+     ],
+     "source": "batch_normalization_20/gamma"
+    },
+    {
+     "count": 64,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec3.bn.beta",
+     "offset": 19530560,
+     "shape": [
+      64
+     ],
+     "source": "batch_normalization_20/beta"
+    },
+    {
+     "count": 64,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec3.bn.mean",
+     "offset": 19530816,
+     "shape": [
+      64
+     ],
+     "source": "batch_normalization_20/moving_mean"
+    },
+    {
+     "count": 64,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec3.bn.variance",
+     "offset": 19531072,
+     "shape": [
+      64
+     ],
+     "source": "batch_normalization_20/moving_variance"
+    },
+    {
+     "count": 102400,
+     "dtype": "float16",
+     "layout": "HWOI",
+     "name": "dec4.kernel",
+     "offset": 19531328,
+     "shape": [
+      5,
+      5,
+      32,
+      128
+     ],
+     "source": "conv2d_transpose_9/kernel"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec4.bias",
+     "offset": 19736128,
+     "shape": [
+      32
+     ],
+     "source": "conv2d_transpose_9/bias"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec4.bn.gamma",
+     "offset": 19736256,
+     "shape": [
+      32
+     ],
+     "source": "batch_normalization_21/gamma"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec4.bn.beta",
+     "offset": 19736384,
+     "shape": [
+      32
+     ],
+     "source": "batch_normalization_21/beta"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec4.bn.mean",
+     "offset": 19736512,
+     "shape": [
+      32
+     ],
+     "source": "batch_normalization_21/moving_mean"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec4.bn.variance",
+     "offset": 19736640,
+     "shape": [
+      32
+     ],
+     "source": "batch_normalization_21/moving_variance"
+    },
+    {
+     "count": 25600,
+     "dtype": "float32",
+     "layout": "HWOI",
+     "name": "dec5.kernel",
+     "offset": 19736768,
+     "shape": [
+      5,
+      5,
+      16,
+      64
+     ],
+     "source": "conv2d_transpose_10/kernel"
+    },
+    {
+     "count": 16,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec5.bias",
+     "offset": 19839168,
+     "shape": [
+      16
+     ],
+     "source": "conv2d_transpose_10/bias"
+    },
+    {
+     "count": 16,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec5.bn.gamma",
+     "offset": 19839232,
+     "shape": [
+      16
+     ],
+     "source": "batch_normalization_22/gamma"
+    },
+    {
+     "count": 16,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec5.bn.beta",
+     "offset": 19839296,
+     "shape": [
+      16
+     ],
+     "source": "batch_normalization_22/beta"
+    },
+    {
+     "count": 16,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec5.bn.mean",
+     "offset": 19839360,
+     "shape": [
+      16
+     ],
+     "source": "batch_normalization_22/moving_mean"
+    },
+    {
+     "count": 16,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec5.bn.variance",
+     "offset": 19839424,
+     "shape": [
+      16
+     ],
+     "source": "batch_normalization_22/moving_variance"
+    },
+    {
+     "count": 800,
+     "dtype": "float32",
+     "layout": "HWOI",
+     "name": "dec6.kernel",
+     "offset": 19839488,
+     "shape": [
+      5,
+      5,
+      1,
+      32
+     ],
+     "source": "conv2d_transpose_11/kernel"
+    },
+    {
+     "count": 1,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec6.bias",
+     "offset": 19842688,
+     "shape": [
+      1
+     ],
+     "source": "conv2d_transpose_11/bias"
+    },
+    {
+     "count": 1,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec6.bn.gamma",
+     "offset": 19842692,
+     "shape": [
+      1
+     ],
+     "source": "batch_normalization_23/gamma"
+    },
+    {
+     "count": 1,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec6.bn.beta",
+     "offset": 19842696,
+     "shape": [
+      1
+     ],
+     "source": "batch_normalization_23/beta"
+    },
+    {
+     "count": 1,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec6.bn.mean",
+     "offset": 19842700,
+     "shape": [
+      1
+     ],
+     "source": "batch_normalization_23/moving_mean"
+    },
+    {
+     "count": 1,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec6.bn.variance",
+     "offset": 19842704,
+     "shape": [
+      1
+     ],
+     "source": "batch_normalization_23/moving_variance"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "HWIO",
+     "name": "out.kernel",
+     "offset": 19842708,
+     "shape": [
+      4,
+      4,
+      1,
+      2
+     ],
+     "source": "conv2d_13/kernel"
+    },
+    {
+     "count": 2,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "out.bias",
+     "offset": 19842836,
+     "shape": [
+      2
+     ],
+     "source": "conv2d_13/bias"
+    }
+   ],
+   "unusedCheckpointVariables": [
+    "batch_normalization_17/gamma",
+    "batch_normalization_17/beta",
+    "batch_normalization_17/moving_mean",
+    "batch_normalization_17/moving_variance"
+   ]
+  },
+  {
+   "byteCount": 19842844,
+   "file": "StemSeparatorWeights-bass.bin",
+   "name": "bass",
+   "sha256": "e91bb7fa5646be663c71d2f5b3e95bfcc6805786219f93cdab7d99cf12c1aae3",
+   "tensors": [
+    {
+     "count": 800,
+     "dtype": "float32",
+     "layout": "HWIO",
+     "name": "enc1.kernel",
+     "offset": 0,
+     "shape": [
+      5,
+      5,
+      2,
+      16
+     ],
+     "source": "conv2d_14/kernel"
+    },
+    {
+     "count": 16,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc1.bias",
+     "offset": 3200,
+     "shape": [
+      16
+     ],
+     "source": "conv2d_14/bias"
+    },
+    {
+     "count": 16,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc1.bn.gamma",
+     "offset": 3264,
+     "shape": [
+      16
+     ],
+     "source": "batch_normalization_24/gamma"
+    },
+    {
+     "count": 16,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc1.bn.beta",
+     "offset": 3328,
+     "shape": [
+      16
+     ],
+     "source": "batch_normalization_24/beta"
+    },
+    {
+     "count": 16,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc1.bn.mean",
+     "offset": 3392,
+     "shape": [
+      16
+     ],
+     "source": "batch_normalization_24/moving_mean"
+    },
+    {
+     "count": 16,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc1.bn.variance",
+     "offset": 3456,
+     "shape": [
+      16
+     ],
+     "source": "batch_normalization_24/moving_variance"
+    },
+    {
+     "count": 12800,
+     "dtype": "float32",
+     "layout": "HWIO",
+     "name": "enc2.kernel",
+     "offset": 3520,
+     "shape": [
+      5,
+      5,
+      16,
+      32
+     ],
+     "source": "conv2d_15/kernel"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc2.bias",
+     "offset": 54720,
+     "shape": [
+      32
+     ],
+     "source": "conv2d_15/bias"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc2.bn.gamma",
+     "offset": 54848,
+     "shape": [
+      32
+     ],
+     "source": "batch_normalization_25/gamma"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc2.bn.beta",
+     "offset": 54976,
+     "shape": [
+      32
+     ],
+     "source": "batch_normalization_25/beta"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc2.bn.mean",
+     "offset": 55104,
+     "shape": [
+      32
+     ],
+     "source": "batch_normalization_25/moving_mean"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc2.bn.variance",
+     "offset": 55232,
+     "shape": [
+      32
+     ],
+     "source": "batch_normalization_25/moving_variance"
+    },
+    {
+     "count": 51200,
+     "dtype": "float32",
+     "layout": "HWIO",
+     "name": "enc3.kernel",
+     "offset": 55360,
+     "shape": [
+      5,
+      5,
+      32,
+      64
+     ],
+     "source": "conv2d_16/kernel"
+    },
+    {
+     "count": 64,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc3.bias",
+     "offset": 260160,
+     "shape": [
+      64
+     ],
+     "source": "conv2d_16/bias"
+    },
+    {
+     "count": 64,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc3.bn.gamma",
+     "offset": 260416,
+     "shape": [
+      64
+     ],
+     "source": "batch_normalization_26/gamma"
+    },
+    {
+     "count": 64,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc3.bn.beta",
+     "offset": 260672,
+     "shape": [
+      64
+     ],
+     "source": "batch_normalization_26/beta"
+    },
+    {
+     "count": 64,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc3.bn.mean",
+     "offset": 260928,
+     "shape": [
+      64
+     ],
+     "source": "batch_normalization_26/moving_mean"
+    },
+    {
+     "count": 64,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc3.bn.variance",
+     "offset": 261184,
+     "shape": [
+      64
+     ],
+     "source": "batch_normalization_26/moving_variance"
+    },
+    {
+     "count": 204800,
+     "dtype": "float16",
+     "layout": "HWIO",
+     "name": "enc4.kernel",
+     "offset": 261440,
+     "shape": [
+      5,
+      5,
+      64,
+      128
+     ],
+     "source": "conv2d_17/kernel"
+    },
+    {
+     "count": 128,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc4.bias",
+     "offset": 671040,
+     "shape": [
+      128
+     ],
+     "source": "conv2d_17/bias"
+    },
+    {
+     "count": 128,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc4.bn.gamma",
+     "offset": 671552,
+     "shape": [
+      128
+     ],
+     "source": "batch_normalization_27/gamma"
+    },
+    {
+     "count": 128,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc4.bn.beta",
+     "offset": 672064,
+     "shape": [
+      128
+     ],
+     "source": "batch_normalization_27/beta"
+    },
+    {
+     "count": 128,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc4.bn.mean",
+     "offset": 672576,
+     "shape": [
+      128
+     ],
+     "source": "batch_normalization_27/moving_mean"
+    },
+    {
+     "count": 128,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc4.bn.variance",
+     "offset": 673088,
+     "shape": [
+      128
+     ],
+     "source": "batch_normalization_27/moving_variance"
+    },
+    {
+     "count": 819200,
+     "dtype": "float16",
+     "layout": "HWIO",
+     "name": "enc5.kernel",
+     "offset": 673600,
+     "shape": [
+      5,
+      5,
+      128,
+      256
+     ],
+     "source": "conv2d_18/kernel"
+    },
+    {
+     "count": 256,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc5.bias",
+     "offset": 2312000,
+     "shape": [
+      256
+     ],
+     "source": "conv2d_18/bias"
+    },
+    {
+     "count": 256,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc5.bn.gamma",
+     "offset": 2313024,
+     "shape": [
+      256
+     ],
+     "source": "batch_normalization_28/gamma"
+    },
+    {
+     "count": 256,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc5.bn.beta",
+     "offset": 2314048,
+     "shape": [
+      256
+     ],
+     "source": "batch_normalization_28/beta"
+    },
+    {
+     "count": 256,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc5.bn.mean",
+     "offset": 2315072,
+     "shape": [
+      256
+     ],
+     "source": "batch_normalization_28/moving_mean"
+    },
+    {
+     "count": 256,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc5.bn.variance",
+     "offset": 2316096,
+     "shape": [
+      256
+     ],
+     "source": "batch_normalization_28/moving_variance"
+    },
+    {
+     "count": 3276800,
+     "dtype": "float16",
+     "layout": "HWIO",
+     "name": "enc6.kernel",
+     "offset": 2317120,
+     "shape": [
+      5,
+      5,
+      256,
+      512
+     ],
+     "source": "conv2d_19/kernel"
+    },
+    {
+     "count": 512,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc6.bias",
+     "offset": 8870720,
+     "shape": [
+      512
+     ],
+     "source": "conv2d_19/bias"
+    },
+    {
+     "count": 3276800,
+     "dtype": "float16",
+     "layout": "HWOI",
+     "name": "dec1.kernel",
+     "offset": 8872768,
+     "shape": [
+      5,
+      5,
+      256,
+      512
+     ],
+     "source": "conv2d_transpose_12/kernel"
+    },
+    {
+     "count": 256,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec1.bias",
+     "offset": 15426368,
+     "shape": [
+      256
+     ],
+     "source": "conv2d_transpose_12/bias"
+    },
+    {
+     "count": 256,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec1.bn.gamma",
+     "offset": 15427392,
+     "shape": [
+      256
+     ],
+     "source": "batch_normalization_30/gamma"
+    },
+    {
+     "count": 256,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec1.bn.beta",
+     "offset": 15428416,
+     "shape": [
+      256
+     ],
+     "source": "batch_normalization_30/beta"
+    },
+    {
+     "count": 256,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec1.bn.mean",
+     "offset": 15429440,
+     "shape": [
+      256
+     ],
+     "source": "batch_normalization_30/moving_mean"
+    },
+    {
+     "count": 256,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec1.bn.variance",
+     "offset": 15430464,
+     "shape": [
+      256
+     ],
+     "source": "batch_normalization_30/moving_variance"
+    },
+    {
+     "count": 1638400,
+     "dtype": "float16",
+     "layout": "HWOI",
+     "name": "dec2.kernel",
+     "offset": 15431488,
+     "shape": [
+      5,
+      5,
+      128,
+      512
+     ],
+     "source": "conv2d_transpose_13/kernel"
+    },
+    {
+     "count": 128,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec2.bias",
+     "offset": 18708288,
+     "shape": [
+      128
+     ],
+     "source": "conv2d_transpose_13/bias"
+    },
+    {
+     "count": 128,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec2.bn.gamma",
+     "offset": 18708800,
+     "shape": [
+      128
+     ],
+     "source": "batch_normalization_31/gamma"
+    },
+    {
+     "count": 128,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec2.bn.beta",
+     "offset": 18709312,
+     "shape": [
+      128
+     ],
+     "source": "batch_normalization_31/beta"
+    },
+    {
+     "count": 128,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec2.bn.mean",
+     "offset": 18709824,
+     "shape": [
+      128
+     ],
+     "source": "batch_normalization_31/moving_mean"
+    },
+    {
+     "count": 128,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec2.bn.variance",
+     "offset": 18710336,
+     "shape": [
+      128
+     ],
+     "source": "batch_normalization_31/moving_variance"
+    },
+    {
+     "count": 409600,
+     "dtype": "float16",
+     "layout": "HWOI",
+     "name": "dec3.kernel",
+     "offset": 18710848,
+     "shape": [
+      5,
+      5,
+      64,
+      256
+     ],
+     "source": "conv2d_transpose_14/kernel"
+    },
+    {
+     "count": 64,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec3.bias",
+     "offset": 19530048,
+     "shape": [
+      64
+     ],
+     "source": "conv2d_transpose_14/bias"
+    },
+    {
+     "count": 64,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec3.bn.gamma",
+     "offset": 19530304,
+     "shape": [
+      64
+     ],
+     "source": "batch_normalization_32/gamma"
+    },
+    {
+     "count": 64,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec3.bn.beta",
+     "offset": 19530560,
+     "shape": [
+      64
+     ],
+     "source": "batch_normalization_32/beta"
+    },
+    {
+     "count": 64,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec3.bn.mean",
+     "offset": 19530816,
+     "shape": [
+      64
+     ],
+     "source": "batch_normalization_32/moving_mean"
+    },
+    {
+     "count": 64,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec3.bn.variance",
+     "offset": 19531072,
+     "shape": [
+      64
+     ],
+     "source": "batch_normalization_32/moving_variance"
+    },
+    {
+     "count": 102400,
+     "dtype": "float16",
+     "layout": "HWOI",
+     "name": "dec4.kernel",
+     "offset": 19531328,
+     "shape": [
+      5,
+      5,
+      32,
+      128
+     ],
+     "source": "conv2d_transpose_15/kernel"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec4.bias",
+     "offset": 19736128,
+     "shape": [
+      32
+     ],
+     "source": "conv2d_transpose_15/bias"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec4.bn.gamma",
+     "offset": 19736256,
+     "shape": [
+      32
+     ],
+     "source": "batch_normalization_33/gamma"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec4.bn.beta",
+     "offset": 19736384,
+     "shape": [
+      32
+     ],
+     "source": "batch_normalization_33/beta"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec4.bn.mean",
+     "offset": 19736512,
+     "shape": [
+      32
+     ],
+     "source": "batch_normalization_33/moving_mean"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec4.bn.variance",
+     "offset": 19736640,
+     "shape": [
+      32
+     ],
+     "source": "batch_normalization_33/moving_variance"
+    },
+    {
+     "count": 25600,
+     "dtype": "float32",
+     "layout": "HWOI",
+     "name": "dec5.kernel",
+     "offset": 19736768,
+     "shape": [
+      5,
+      5,
+      16,
+      64
+     ],
+     "source": "conv2d_transpose_16/kernel"
+    },
+    {
+     "count": 16,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec5.bias",
+     "offset": 19839168,
+     "shape": [
+      16
+     ],
+     "source": "conv2d_transpose_16/bias"
+    },
+    {
+     "count": 16,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec5.bn.gamma",
+     "offset": 19839232,
+     "shape": [
+      16
+     ],
+     "source": "batch_normalization_34/gamma"
+    },
+    {
+     "count": 16,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec5.bn.beta",
+     "offset": 19839296,
+     "shape": [
+      16
+     ],
+     "source": "batch_normalization_34/beta"
+    },
+    {
+     "count": 16,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec5.bn.mean",
+     "offset": 19839360,
+     "shape": [
+      16
+     ],
+     "source": "batch_normalization_34/moving_mean"
+    },
+    {
+     "count": 16,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec5.bn.variance",
+     "offset": 19839424,
+     "shape": [
+      16
+     ],
+     "source": "batch_normalization_34/moving_variance"
+    },
+    {
+     "count": 800,
+     "dtype": "float32",
+     "layout": "HWOI",
+     "name": "dec6.kernel",
+     "offset": 19839488,
+     "shape": [
+      5,
+      5,
+      1,
+      32
+     ],
+     "source": "conv2d_transpose_17/kernel"
+    },
+    {
+     "count": 1,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec6.bias",
+     "offset": 19842688,
+     "shape": [
+      1
+     ],
+     "source": "conv2d_transpose_17/bias"
+    },
+    {
+     "count": 1,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec6.bn.gamma",
+     "offset": 19842692,
+     "shape": [
+      1
+     ],
+     "source": "batch_normalization_35/gamma"
+    },
+    {
+     "count": 1,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec6.bn.beta",
+     "offset": 19842696,
+     "shape": [
+      1
+     ],
+     "source": "batch_normalization_35/beta"
+    },
+    {
+     "count": 1,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec6.bn.mean",
+     "offset": 19842700,
+     "shape": [
+      1
+     ],
+     "source": "batch_normalization_35/moving_mean"
+    },
+    {
+     "count": 1,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec6.bn.variance",
+     "offset": 19842704,
+     "shape": [
+      1
+     ],
+     "source": "batch_normalization_35/moving_variance"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "HWIO",
+     "name": "out.kernel",
+     "offset": 19842708,
+     "shape": [
+      4,
+      4,
+      1,
+      2
+     ],
+     "source": "conv2d_20/kernel"
+    },
+    {
+     "count": 2,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "out.bias",
+     "offset": 19842836,
+     "shape": [
+      2
+     ],
+     "source": "conv2d_20/bias"
+    }
+   ],
+   "unusedCheckpointVariables": [
+    "batch_normalization_29/gamma",
+    "batch_normalization_29/beta",
+    "batch_normalization_29/moving_mean",
+    "batch_normalization_29/moving_variance"
+   ]
+  },
+  {
+   "byteCount": 19842844,
+   "file": "StemSeparatorWeights-other.bin",
+   "name": "other",
+   "sha256": "6310f800d1de100b6fd08aa0a0b1a71d0a4881a9a2ad8c90c13e5f6266a9973f",
+   "tensors": [
+    {
+     "count": 800,
+     "dtype": "float32",
+     "layout": "HWIO",
+     "name": "enc1.kernel",
+     "offset": 0,
+     "shape": [
+      5,
+      5,
+      2,
+      16
+     ],
+     "source": "conv2d_21/kernel"
+    },
+    {
+     "count": 16,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc1.bias",
+     "offset": 3200,
+     "shape": [
+      16
+     ],
+     "source": "conv2d_21/bias"
+    },
+    {
+     "count": 16,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc1.bn.gamma",
+     "offset": 3264,
+     "shape": [
+      16
+     ],
+     "source": "batch_normalization_36/gamma"
+    },
+    {
+     "count": 16,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc1.bn.beta",
+     "offset": 3328,
+     "shape": [
+      16
+     ],
+     "source": "batch_normalization_36/beta"
+    },
+    {
+     "count": 16,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc1.bn.mean",
+     "offset": 3392,
+     "shape": [
+      16
+     ],
+     "source": "batch_normalization_36/moving_mean"
+    },
+    {
+     "count": 16,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc1.bn.variance",
+     "offset": 3456,
+     "shape": [
+      16
+     ],
+     "source": "batch_normalization_36/moving_variance"
+    },
+    {
+     "count": 12800,
+     "dtype": "float32",
+     "layout": "HWIO",
+     "name": "enc2.kernel",
+     "offset": 3520,
+     "shape": [
+      5,
+      5,
+      16,
+      32
+     ],
+     "source": "conv2d_22/kernel"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc2.bias",
+     "offset": 54720,
+     "shape": [
+      32
+     ],
+     "source": "conv2d_22/bias"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc2.bn.gamma",
+     "offset": 54848,
+     "shape": [
+      32
+     ],
+     "source": "batch_normalization_37/gamma"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc2.bn.beta",
+     "offset": 54976,
+     "shape": [
+      32
+     ],
+     "source": "batch_normalization_37/beta"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc2.bn.mean",
+     "offset": 55104,
+     "shape": [
+      32
+     ],
+     "source": "batch_normalization_37/moving_mean"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc2.bn.variance",
+     "offset": 55232,
+     "shape": [
+      32
+     ],
+     "source": "batch_normalization_37/moving_variance"
+    },
+    {
+     "count": 51200,
+     "dtype": "float32",
+     "layout": "HWIO",
+     "name": "enc3.kernel",
+     "offset": 55360,
+     "shape": [
+      5,
+      5,
+      32,
+      64
+     ],
+     "source": "conv2d_23/kernel"
+    },
+    {
+     "count": 64,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc3.bias",
+     "offset": 260160,
+     "shape": [
+      64
+     ],
+     "source": "conv2d_23/bias"
+    },
+    {
+     "count": 64,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc3.bn.gamma",
+     "offset": 260416,
+     "shape": [
+      64
+     ],
+     "source": "batch_normalization_38/gamma"
+    },
+    {
+     "count": 64,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc3.bn.beta",
+     "offset": 260672,
+     "shape": [
+      64
+     ],
+     "source": "batch_normalization_38/beta"
+    },
+    {
+     "count": 64,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc3.bn.mean",
+     "offset": 260928,
+     "shape": [
+      64
+     ],
+     "source": "batch_normalization_38/moving_mean"
+    },
+    {
+     "count": 64,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc3.bn.variance",
+     "offset": 261184,
+     "shape": [
+      64
+     ],
+     "source": "batch_normalization_38/moving_variance"
+    },
+    {
+     "count": 204800,
+     "dtype": "float16",
+     "layout": "HWIO",
+     "name": "enc4.kernel",
+     "offset": 261440,
+     "shape": [
+      5,
+      5,
+      64,
+      128
+     ],
+     "source": "conv2d_24/kernel"
+    },
+    {
+     "count": 128,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc4.bias",
+     "offset": 671040,
+     "shape": [
+      128
+     ],
+     "source": "conv2d_24/bias"
+    },
+    {
+     "count": 128,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc4.bn.gamma",
+     "offset": 671552,
+     "shape": [
+      128
+     ],
+     "source": "batch_normalization_39/gamma"
+    },
+    {
+     "count": 128,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc4.bn.beta",
+     "offset": 672064,
+     "shape": [
+      128
+     ],
+     "source": "batch_normalization_39/beta"
+    },
+    {
+     "count": 128,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc4.bn.mean",
+     "offset": 672576,
+     "shape": [
+      128
+     ],
+     "source": "batch_normalization_39/moving_mean"
+    },
+    {
+     "count": 128,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc4.bn.variance",
+     "offset": 673088,
+     "shape": [
+      128
+     ],
+     "source": "batch_normalization_39/moving_variance"
+    },
+    {
+     "count": 819200,
+     "dtype": "float16",
+     "layout": "HWIO",
+     "name": "enc5.kernel",
+     "offset": 673600,
+     "shape": [
+      5,
+      5,
+      128,
+      256
+     ],
+     "source": "conv2d_25/kernel"
+    },
+    {
+     "count": 256,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc5.bias",
+     "offset": 2312000,
+     "shape": [
+      256
+     ],
+     "source": "conv2d_25/bias"
+    },
+    {
+     "count": 256,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc5.bn.gamma",
+     "offset": 2313024,
+     "shape": [
+      256
+     ],
+     "source": "batch_normalization_40/gamma"
+    },
+    {
+     "count": 256,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc5.bn.beta",
+     "offset": 2314048,
+     "shape": [
+      256
+     ],
+     "source": "batch_normalization_40/beta"
+    },
+    {
+     "count": 256,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc5.bn.mean",
+     "offset": 2315072,
+     "shape": [
+      256
+     ],
+     "source": "batch_normalization_40/moving_mean"
+    },
+    {
+     "count": 256,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc5.bn.variance",
+     "offset": 2316096,
+     "shape": [
+      256
+     ],
+     "source": "batch_normalization_40/moving_variance"
+    },
+    {
+     "count": 3276800,
+     "dtype": "float16",
+     "layout": "HWIO",
+     "name": "enc6.kernel",
+     "offset": 2317120,
+     "shape": [
+      5,
+      5,
+      256,
+      512
+     ],
+     "source": "conv2d_26/kernel"
+    },
+    {
+     "count": 512,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "enc6.bias",
+     "offset": 8870720,
+     "shape": [
+      512
+     ],
+     "source": "conv2d_26/bias"
+    },
+    {
+     "count": 3276800,
+     "dtype": "float16",
+     "layout": "HWOI",
+     "name": "dec1.kernel",
+     "offset": 8872768,
+     "shape": [
+      5,
+      5,
+      256,
+      512
+     ],
+     "source": "conv2d_transpose_18/kernel"
+    },
+    {
+     "count": 256,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec1.bias",
+     "offset": 15426368,
+     "shape": [
+      256
+     ],
+     "source": "conv2d_transpose_18/bias"
+    },
+    {
+     "count": 256,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec1.bn.gamma",
+     "offset": 15427392,
+     "shape": [
+      256
+     ],
+     "source": "batch_normalization_42/gamma"
+    },
+    {
+     "count": 256,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec1.bn.beta",
+     "offset": 15428416,
+     "shape": [
+      256
+     ],
+     "source": "batch_normalization_42/beta"
+    },
+    {
+     "count": 256,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec1.bn.mean",
+     "offset": 15429440,
+     "shape": [
+      256
+     ],
+     "source": "batch_normalization_42/moving_mean"
+    },
+    {
+     "count": 256,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec1.bn.variance",
+     "offset": 15430464,
+     "shape": [
+      256
+     ],
+     "source": "batch_normalization_42/moving_variance"
+    },
+    {
+     "count": 1638400,
+     "dtype": "float16",
+     "layout": "HWOI",
+     "name": "dec2.kernel",
+     "offset": 15431488,
+     "shape": [
+      5,
+      5,
+      128,
+      512
+     ],
+     "source": "conv2d_transpose_19/kernel"
+    },
+    {
+     "count": 128,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec2.bias",
+     "offset": 18708288,
+     "shape": [
+      128
+     ],
+     "source": "conv2d_transpose_19/bias"
+    },
+    {
+     "count": 128,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec2.bn.gamma",
+     "offset": 18708800,
+     "shape": [
+      128
+     ],
+     "source": "batch_normalization_43/gamma"
+    },
+    {
+     "count": 128,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec2.bn.beta",
+     "offset": 18709312,
+     "shape": [
+      128
+     ],
+     "source": "batch_normalization_43/beta"
+    },
+    {
+     "count": 128,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec2.bn.mean",
+     "offset": 18709824,
+     "shape": [
+      128
+     ],
+     "source": "batch_normalization_43/moving_mean"
+    },
+    {
+     "count": 128,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec2.bn.variance",
+     "offset": 18710336,
+     "shape": [
+      128
+     ],
+     "source": "batch_normalization_43/moving_variance"
+    },
+    {
+     "count": 409600,
+     "dtype": "float16",
+     "layout": "HWOI",
+     "name": "dec3.kernel",
+     "offset": 18710848,
+     "shape": [
+      5,
+      5,
+      64,
+      256
+     ],
+     "source": "conv2d_transpose_20/kernel"
+    },
+    {
+     "count": 64,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec3.bias",
+     "offset": 19530048,
+     "shape": [
+      64
+     ],
+     "source": "conv2d_transpose_20/bias"
+    },
+    {
+     "count": 64,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec3.bn.gamma",
+     "offset": 19530304,
+     "shape": [
+      64
+     ],
+     "source": "batch_normalization_44/gamma"
+    },
+    {
+     "count": 64,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec3.bn.beta",
+     "offset": 19530560,
+     "shape": [
+      64
+     ],
+     "source": "batch_normalization_44/beta"
+    },
+    {
+     "count": 64,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec3.bn.mean",
+     "offset": 19530816,
+     "shape": [
+      64
+     ],
+     "source": "batch_normalization_44/moving_mean"
+    },
+    {
+     "count": 64,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec3.bn.variance",
+     "offset": 19531072,
+     "shape": [
+      64
+     ],
+     "source": "batch_normalization_44/moving_variance"
+    },
+    {
+     "count": 102400,
+     "dtype": "float16",
+     "layout": "HWOI",
+     "name": "dec4.kernel",
+     "offset": 19531328,
+     "shape": [
+      5,
+      5,
+      32,
+      128
+     ],
+     "source": "conv2d_transpose_21/kernel"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec4.bias",
+     "offset": 19736128,
+     "shape": [
+      32
+     ],
+     "source": "conv2d_transpose_21/bias"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec4.bn.gamma",
+     "offset": 19736256,
+     "shape": [
+      32
+     ],
+     "source": "batch_normalization_45/gamma"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec4.bn.beta",
+     "offset": 19736384,
+     "shape": [
+      32
+     ],
+     "source": "batch_normalization_45/beta"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec4.bn.mean",
+     "offset": 19736512,
+     "shape": [
+      32
+     ],
+     "source": "batch_normalization_45/moving_mean"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec4.bn.variance",
+     "offset": 19736640,
+     "shape": [
+      32
+     ],
+     "source": "batch_normalization_45/moving_variance"
+    },
+    {
+     "count": 25600,
+     "dtype": "float32",
+     "layout": "HWOI",
+     "name": "dec5.kernel",
+     "offset": 19736768,
+     "shape": [
+      5,
+      5,
+      16,
+      64
+     ],
+     "source": "conv2d_transpose_22/kernel"
+    },
+    {
+     "count": 16,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec5.bias",
+     "offset": 19839168,
+     "shape": [
+      16
+     ],
+     "source": "conv2d_transpose_22/bias"
+    },
+    {
+     "count": 16,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec5.bn.gamma",
+     "offset": 19839232,
+     "shape": [
+      16
+     ],
+     "source": "batch_normalization_46/gamma"
+    },
+    {
+     "count": 16,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec5.bn.beta",
+     "offset": 19839296,
+     "shape": [
+      16
+     ],
+     "source": "batch_normalization_46/beta"
+    },
+    {
+     "count": 16,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec5.bn.mean",
+     "offset": 19839360,
+     "shape": [
+      16
+     ],
+     "source": "batch_normalization_46/moving_mean"
+    },
+    {
+     "count": 16,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec5.bn.variance",
+     "offset": 19839424,
+     "shape": [
+      16
+     ],
+     "source": "batch_normalization_46/moving_variance"
+    },
+    {
+     "count": 800,
+     "dtype": "float32",
+     "layout": "HWOI",
+     "name": "dec6.kernel",
+     "offset": 19839488,
+     "shape": [
+      5,
+      5,
+      1,
+      32
+     ],
+     "source": "conv2d_transpose_23/kernel"
+    },
+    {
+     "count": 1,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec6.bias",
+     "offset": 19842688,
+     "shape": [
+      1
+     ],
+     "source": "conv2d_transpose_23/bias"
+    },
+    {
+     "count": 1,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec6.bn.gamma",
+     "offset": 19842692,
+     "shape": [
+      1
+     ],
+     "source": "batch_normalization_47/gamma"
+    },
+    {
+     "count": 1,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec6.bn.beta",
+     "offset": 19842696,
+     "shape": [
+      1
+     ],
+     "source": "batch_normalization_47/beta"
+    },
+    {
+     "count": 1,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec6.bn.mean",
+     "offset": 19842700,
+     "shape": [
+      1
+     ],
+     "source": "batch_normalization_47/moving_mean"
+    },
+    {
+     "count": 1,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "dec6.bn.variance",
+     "offset": 19842704,
+     "shape": [
+      1
+     ],
+     "source": "batch_normalization_47/moving_variance"
+    },
+    {
+     "count": 32,
+     "dtype": "float32",
+     "layout": "HWIO",
+     "name": "out.kernel",
+     "offset": 19842708,
+     "shape": [
+      4,
+      4,
+      1,
+      2
+     ],
+     "source": "conv2d_27/kernel"
+    },
+    {
+     "count": 2,
+     "dtype": "float32",
+     "layout": "C",
+     "name": "out.bias",
+     "offset": 19842836,
+     "shape": [
+      2
+     ],
+     "source": "conv2d_27/bias"
+    }
+   ],
+   "unusedCheckpointVariables": [
+    "batch_normalization_41/gamma",
+    "batch_normalization_41/beta",
+    "batch_normalization_41/moving_mean",
+    "batch_normalization_41/moving_variance"
+   ]
+  }
+ ],
+ "model": {
+  "activation": "ELU",
+  "batchNormEpsilon": 0.001,
+  "channels": 2,
+  "frameLength": 4096,
+  "frameStep": 1024,
+  "frequencyBins": 1536,
+  "maskEpsilon": 1e-10,
+  "maskExtension": "zeros",
+  "name": "spleeter:4stems-16kHz",
+  "sampleRate": 44100,
+  "segmentFrames": 512,
+  "separationExponent": 2,
+  "windowCompensation": 0.6666666666666666
+ },
+ "source": "TensorFlow checkpoint 4stems/model (Deezer Spleeter, MIT licence)"
+}
