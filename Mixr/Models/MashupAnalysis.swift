@@ -192,6 +192,21 @@ nonisolated struct MashupSongAnalysis: Codable, Sendable {
     var recordLevel: MashupLevelEnvelope?
     var vocalTimbre: MashupVocalTimbre?
 
+    // Fields the on-device analysis adds (all optional, so earlier fixtures still decode).
+    /// How far the best key's profile correlation leads the runner-up. A small margin means the key is not
+    /// evidence for the "same key" shortcut.
+    var keyMargin: Double? = nil
+    /// Title and artist as the app reads them from the file's tags or name. Two songs with the same artist tag
+    /// are treated as the same voice.
+    var title: String? = nil
+    var artist: String? = nil
+    /// "title" when the hook times are places where the title is sung; nil when no hook was found.
+    var hookKind: String? = nil
+    var hookConfidence: Double? = nil
+    /// Block alignment (source bar index modulo the block length) when it was measured; nil lets the planner
+    /// take it from the first hook, else 0.
+    var phase: Int? = nil
+
     /// Start of source bar `i`; past the end the grid continues at the fitted bar length.
     func t(_ i: Int) -> Double {
         let i = max(0, i)
