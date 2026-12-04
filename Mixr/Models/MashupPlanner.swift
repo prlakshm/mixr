@@ -298,19 +298,26 @@ nonisolated enum MashupPlanner {
     static let switchVoiceDistance = 0.5
     static let hop = 0.01
     static let sampleRate = 44100.0
+    /// Measured lead of the app's stretcher (Signalsmith Stretch): none. See `Options.rendererLeadSeconds`.
+    static let signalsmithLeadSeconds = 0.0
+    /// Measured lead of pedalboard's Rubber Band R3, which rendered the prototype's reference set this planner was
+    /// ported against: 24 clips came out 0–10 ms early, median 5 ms. Only for comparing against those renders.
+    static let rubberBandLeadSeconds = 0.005
 
     struct Options: Sendable {
         /// An ear note naming the lead (Python EAR_LEAD). Never per-pair data inside the planner.
         var leadOverride: String? = nil
         /// Round 9's rule 25. False reproduces the pre-fix ending (transcript only) for regression tests.
         var voiceDrivenEnding: Bool = true
-        /// Seconds the renderer's time-stretched vocals run ahead of the nominal clip timeline. Python measures
-        /// vocal activity and loudness on its RENDERED clips (pedalboard / Rubber Band R3); matching 10 ms level
-        /// envelopes of 24 such clips (6 pairs × lead/guest × 3 blocks) against the source put them 0–10 ms
-        /// early (median 5 ms; tATu's effected vocal 20–30 ms). Re-measure against the app's stretcher once it
-        /// is chosen (PORTING_PLAN Blocker 1).
-        var rendererLeadSeconds: Double = 0.005
-        init(leadOverride: String? = nil, voiceDrivenEnding: Bool = true, rendererLeadSeconds: Double = 0.005) {
+        /// Seconds the renderer's time-stretched vocals run ahead of the nominal clip timeline: the planner reads
+        /// vocal activity and loudness off SOURCE envelopes, the renderer measures them on its stretched clips.
+        /// The app's stretcher is Signalsmith Stretch, and it sits on the timeline: matching the 10 ms level
+        /// envelopes of 36 clips it rendered (6 pairs: three 4-bar lead blocks and every guest turn, with
+        /// `mashup_render --measure-lead`) against the planner's prediction put them −1…+2 ms from it, median
+        /// 0.0 ms. (Rubber Band, which the Python prototype first rendered with, ran early: see
+        /// `rubberBandLeadSeconds`.) The renderer does not depend on this value: it measures its own audio.
+        var rendererLeadSeconds: Double = MashupPlanner.signalsmithLeadSeconds
+        init(leadOverride: String? = nil, voiceDrivenEnding: Bool = true, rendererLeadSeconds: Double = MashupPlanner.signalsmithLeadSeconds) {
             self.leadOverride = leadOverride
             self.voiceDrivenEnding = voiceDrivenEnding
             self.rendererLeadSeconds = rendererLeadSeconds

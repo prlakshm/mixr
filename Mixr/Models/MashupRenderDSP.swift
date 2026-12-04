@@ -196,6 +196,29 @@ nonisolated enum MashupDSP {
         return (best - 120, scores[best] / (med + 1e-9))
     }
 
+    /// fullsong.four_floor: how evenly the kick band of a drum stem lands on the four beats of `n` source bars from
+    /// bar `i0` (near 1 = a kick on every beat; a kick on one beat only scores low). The level under 120 Hz in the
+    /// first half of each beat is summed per beat position; the weakest position over the strongest. NaN when the
+    /// stem ends before the passage does (numpy's mean of nothing), which never asks for a programmed kick.
+    static func fourFloor(drums: [[Float]], song: MashupSongAnalysis, bar i0: Int, bars n: Int = 8) -> Double {
+        let total = drums.map(\.count).min() ?? 0
+        let a0 = min(max(Int(song.t(i0) * sampleRate), 0), total), a1 = min(max(Int(song.t(i0 + n) * sampleRate), a0), total)
+        guard a1 > a0 else { return .nan }
+        let low = filtered(mono(drums.map { Array($0[a0..<a1]) }), [lowPass2(120)])
+        let window = Int(song.barSeconds / 4 * 0.5 * sampleRate)
+        var position = [0.0, 0.0, 0.0, 0.0]
+        for b in 0..<n {
+            for q in 0..<4 {
+                let a = Int((Double(b) + Double(q) / 4) * song.barSeconds * sampleRate), e = min(a + window, low.count)
+                guard e > a else { return .nan }
+                var sum = 0.0
+                for i in a..<e { sum += low[i] * low[i] }
+                position[q] += (sum / Double(e - a) + 1e-12).squareRoot()
+            }
+        }
+        return position.min()! / (position.max()! + 1e-9)
+    }
+
     /// mashup.shift: moves a clip `ms` earlier (positive) or later (negative), keeping its length.
     static func shifted(_ x: [Float], ms: Int) -> [Float] {
         let k = Int((Double(ms) / 1000 * sampleRate).rounded(.toNearestOrEven))

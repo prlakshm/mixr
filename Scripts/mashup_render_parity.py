@@ -13,8 +13,13 @@ For every name in both folders it prints:
   loudness        per-second BS.1770 loudness, new minus reference: median and 95th percentile of |difference|
   envelope        Pearson correlation of the two one-second level envelopes (dB RMS)
   true peak       4x oversampled, reference and new
+  drums, peak     the decisions measured on rendered audio: the grid zero, the lead's drum phase and its confidence,
+                  and the peak moment (drop start, bars, final downbeat, the call's source span)
   residual        the sample-by-sample difference against the reference, dB relative to the reference (the two
-                  renders share the stretcher, so this is small wherever the Swift port matches the Python code)
+                  renders share the stretcher, so this is small wherever the Swift port matches the Python code),
+                  then the same outside the two places the port differs on purpose: the 5 ms ramp where the
+                  prototype's guest-voice gain steps (0.2 s after a later turn's handoff) and the 5 ms return after
+                  the peak's beat drop (the prototype returns between two samples)
 It also writes NEW_DIR/NAME.taps.npz (voice_a, voice_b) from the Swift voice taps, the file
 portfolio-engine/work/verify_glitches.py needs for its voice-cut check.
 
@@ -122,10 +127,29 @@ def main():
               f" at {int(np.argmax(np.where(keep, np.abs(ln[:k] - lr[:k]), 0)))} s")
         print(f"   envelope   correlation of the one-second level envelopes {corr:.5f}")
         print(f"   true peak  {true_peak(ref):.2f} dBTP -> {true_peak(new):.2f} dBTP")
+        rn, rr = jn["report"], jr["report"]
+        if "zero_ms" in rr and "zero_ms" in rn:
+            print(f"   drums      grid zero {rr['zero_ms']} -> {rn['zero_ms']} ms;  lead phase {rr.get('lead_rel_ms')} -> {rn.get('lead_rel_ms')} ms"
+                  f" (confidence {rr.get('lead_phase_conf', float('nan')):.2f} -> {rn.get('lead_phase_conf', float('nan')):.2f})")
+        pr, pn = rr.get("peak"), rn.get("peak")
+        if pr or pn:
+            def peak_text(p):
+                return "none" if not p else f"drop {p['t']:.2f} s, {p['bars']} bars, final {p['final']:.2f} s, call {p['call_src'][0]:.2f}-{p['call_src'][1]:.2f} s"
+            print(f"   peak       {peak_text(pr)}  ->  {peak_text(pn)}")
         print(f"   residual   {resid:.1f} dB relative to the reference")
+        # The two deliberate differences, placed from the Swift report.
+        deliberate = [(t["t_in"] + 0.2, f"the 5 ms ramp at turn {i + 1}'s entrance") for i, t in enumerate(tn) if i > 0]
+        if pn:
+            deliberate.append((pn["final"], "the return after the beat drop"))
         for a, b, worst in differing_spans(ref[:n], new[:n]):
-            print(f"              differs {a:7.1f} - {b:7.1f} s (up to {worst:.0f} dB)")
-        rows.append((name, len(ref) / SR, len(new) / SR, d_hand, d_gain, float(np.median(dl)), float(np.percentile(dl, 95)), corr, true_peak(ref), true_peak(new), resid))
+            why = [text for (t, text) in deliberate if a - 0.1 <= t <= b + 0.1]
+            print(f"              differs {a:7.1f} - {b:7.1f} s (up to {worst:.0f} dB)" + (f"  <- {why[0]}" if why else "  <- NOT EXPLAINED"))
+        keep_samples = np.ones(n, dtype=bool)
+        for t, _ in deliberate:
+            keep_samples[max(0, int((t - 0.1) * SR)): min(n, int((t + 0.1) * SR))] = False
+        resid_out = 10 * np.log10(np.mean((new[:n] - ref[:n])[keep_samples] ** 2) / np.mean(ref[:n][keep_samples] ** 2) + 1e-20)
+        print(f"   residual   {resid_out:.1f} dB outside {len(deliberate)} window(s) of 0.2 s around the deliberate differences")
+        rows.append((name, len(ref) / SR, len(new) / SR, d_hand, d_gain, float(np.median(dl)), float(np.percentile(dl, 95)), corr, true_peak(ref), true_peak(new), resid, resid_out))
         lead, guest = f[:-4] + ".lead.wav", f[:-4] + ".guest.wav"
         if os.path.exists(lead):
             taps = {"voice_a": sf.read(lead, dtype="float32")[0]}
@@ -133,9 +157,10 @@ def main():
                 taps["voice_b"] = sf.read(guest, dtype="float32")[0]
             np.savez_compressed(f[:-4] + ".taps.npz", **taps)
     if rows:
-        print("\nname | duration ref/new (s) | handoff Δ (ms) | gain Δ (dB) | loudness Δ median / p95 (LU) | envelope r | true peak ref/new (dBTP) | residual (dB)")
-        for (name, a, b, dh, dg, med, p95, corr, tr_, tn_, resid) in rows:
-            print(f"{name} | {a:.2f} / {b:.2f} | {dh * 1000:.0f} | {dg:.2f} | {med:.3f} / {p95:.3f} | {corr:.5f} | {tr_:.2f} / {tn_:.2f} | {resid:.1f}")
+        print("\nname | duration ref/new (s) | handoff Δ (ms) | gain Δ (dB) | loudness Δ median / p95 (LU) | envelope r | true peak ref/new (dBTP)"
+              " | residual (dB) | residual outside the deliberate differences (dB)")
+        for (name, a, b, dh, dg, med, p95, corr, tr_, tn_, resid, resid_out) in rows:
+            print(f"{name} | {a:.2f} / {b:.2f} | {dh * 1000:.0f} | {dg:.2f} | {med:.3f} / {p95:.3f} | {corr:.5f} | {tr_:.2f} / {tn_:.2f} | {resid:.1f} | {resid_out:.1f}")
 
 
 if __name__ == "__main__":

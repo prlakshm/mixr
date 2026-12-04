@@ -14,6 +14,13 @@ import Foundation
 //   rule 26  a hard loop seam clicks; the microfaded one does not
 //   rule 27  two fades meeting after the body leave a notch; the overlapped equal-power join does not
 //   rule 28  a voice hard-cut at a fade ending fails; the voice that fades with the band passes
+//   rule 9   two drum parts left unaligned in a crossing flam; moved by the measured lag they land together
+//   rule 9   a record's own kick under the programmed one is two kicks; with its kick band taken out it is one
+//   rule 21  every bus brought back between two samples after the beat drop is a step in the gain; the 5 ms
+//            return is not
+//
+// MIXR_MASHUP_RENDER_TABLES=1 also prints bar-by-bar levels of the mix and the taps around each transition (a
+// developer aid for reviewing them; it changes no check).
 //
 // Metrics never replace listening (AGENTS.md). Nothing here says how a render sounds.
 
@@ -44,6 +51,30 @@ func rmsDb(_ x: [Float], from: Double, to: Double) -> Double {
     return 10 * log10(s / Double(b - a) + 1e-20)
 }
 func peak(_ channels: [[Float]]) -> Float { channels.reduce(0) { m, ch in max(m, ch.reduce(0) { max($0, abs($1)) }) } }
+/// The level (dB) of what is under `hz` in `x` between two times (a fourth-order low-pass, run in from a quarter
+/// second earlier so the filter has settled by the first sample measured).
+func lowDb(_ x: [Float], from: Double, to: Double, under hz: Double = 120) -> Double {
+    let a = max(0, Int(from * fs)), b = min(x.count, Int(to * fs))
+    guard b > a else { return -200 }
+    let start = max(0, a - 11_025)
+    let y = MashupDSP.filtered(x, range: start..<b, [MashupDSP.lowPass2(hz), MashupDSP.lowPass2(hz)])
+    var s = 0.0
+    for i in (a - start)..<y.count { s += y[i] * y[i] }
+    return 10 * log10(s / Double(b - a) + 1e-20)
+}
+struct Missing: Error, CustomStringConvertible {
+    var description: String
+    init(_ what: String) { description = what }
+}
+
+/// The app's own riser sound effect (generated, shipped with the app): MIXR_SFX_DIR/riser.wav. Every render below
+/// carries it, as the app's renders do, unless a test asks for none.
+let riserAudio: [[Float]]? = {
+    guard let dir = ProcessInfo.processInfo.environment["MIXR_SFX_DIR"],
+          let audio = try? MashupWAV.read(URL(fileURLWithPath: dir).appendingPathComponent("riser.wav")), audio.sampleRate == fs else { return nil }
+    return audio.channels
+}()
+let tables = ProcessInfo.processInfo.environment["MIXR_MASHUP_RENDER_TABLES"] != nil
 
 struct Rendered {
     var plan: MashupPlan
@@ -55,9 +86,10 @@ struct Rendered {
 }
 
 /// Plans a pair with the real planner (the lead is named, as an ear note would) and renders it.
-func renderPair(_ lead: SynthSong, _ guest: SynthSong, options: MashupRenderer.Options = MashupRenderer.Options()) throws -> Rendered {
+func renderPair(_ lead: SynthSong, _ guest: SynthSong, options: MashupRenderer.Options = MashupRenderer.Options(), riser: Bool = true) throws -> Rendered {
     let plan = try MashupPlanner.plan(lead.analysis, guest.analysis, options: .init(leadOverride: lead.analysis.id))
-    let input = MashupRenderInput(plan: plan, lead: lead.analysis, guest: guest.analysis, leadStems: lead.stems, guestStems: guest.stems)
+    let input = MashupRenderInput(plan: plan, lead: lead.analysis, guest: guest.analysis, leadStems: lead.stems, guestStems: guest.stems,
+                                  riser: riser ? riserAudio : nil)
     let t0 = Date()
     let render = try MashupRenderer.render(input, options: options)
     let seconds = Date().timeIntervalSince(t0)
@@ -77,6 +109,32 @@ func describe(_ name: String, _ r: Rendered) {
     info(String(format: "   ending %@ (voice fades %@), last word %.2f s, duration %.2f s, %.2f LUFS, true peak %.2f dBTP, drive %.1f dB, limiter %.2f dB; rendered in %.1f s",
                 rep.report.ending, "\(rep.report.voiceFades)", rep.report.lastWord, rep.duration, rep.lufs, rep.master.truePeakDb, rep.master.driveDb,
                 rep.master.sustainedReductionDb, r.seconds))
+    let d = rep.report
+    info(String(format: "   drums: four-on-the-floor measure %@, programmed kick %@ (%d bars), grid zero %d ms, lead %+d ms (confidence %.2f), guest record %@ dB",
+                d.fourFloor.map(f2) ?? "n/a", d.programmedKick ? "on" : "off", d.kickBars, d.zeroMs, d.leadRelMs, d.leadPhaseConfidence, d.bandGainDb.map(f2) ?? "n/a"))
+    for t in d.turns { if let m = t.measuredLagMs { info("   turn @\(t.block): moved \(t.lagMs) ms onto the running drums (measured \(m) ms)") } }
+    for l in d.layers {
+        info(String(format: "   background layer at lead block %d (guest block %d, %d block(s)): %+.2f dB on a voice of %.1f LUFS", l.leadBlock, l.guestBlock, l.blocks, l.gainDb, l.voiceLUFS))
+    }
+    if let p = d.peak {
+        info(String(format: "   peak: the beat drops at %.2f s for %d bar(s) (planned %d), final chorus at %.2f s, a %.2f s call at %@ s, %+.1f dB",
+                    p.t, p.bars, p.plannedBars, p.final, p.callSeconds, p.callTimes.map(f2).joined(separator: " and "), p.callGainDb))
+    }
+    if let z = d.riser { info(String(format: "   riser %.2f–%.2f s at gain %.3f", z.start, z.end, z.gain)) }
+}
+
+/// Bar-by-bar levels (dB) of the mix and the taps over output bars `b0 ..< b1`, when MIXR_MASHUP_RENDER_TABLES is set.
+func barTable(_ name: String, _ r: Rendered, bars b0: Int, _ b1: Int) {
+    guard tables else { return }
+    let x = r.render, bar = r.plan.barSeconds
+    let mono = AutoRenderMeters.monoMean(x.channels).map { Float($0) }
+    for b in max(b0, 0)..<b1 {
+        let t0 = Double(b) * bar, t1 = t0 + bar
+        let row = [rmsDb(mono, from: t0, to: t1), lowDb(mono, from: t0, to: t1, under: 150), rmsDb(x.leadDrums, from: t0, to: t1), rmsDb(x.guestDrums, from: t0, to: t1),
+                   rmsDb(x.programmedKick, from: t0, to: t1), rmsDb(x.leadVoice, from: t0, to: t1), rmsDb(x.guestVoice, from: t0, to: t1)]
+        info(String(format: "   %@ bar %3d (%6.2f s): mix %6.1f  low %6.1f  lead drums %6.1f  guest drums %6.1f  kick %6.1f  lead voice %6.1f  guest voice %6.1f",
+                    name, b, t0, row[0], row[1], row[2], row[3], row[4], row[5], row[6]))
+    }
 }
 
 /// The checks every finished render must pass, whatever its arrangement.
@@ -500,6 +558,492 @@ do {
     check("bad input: a turn naming a block the guest does not have is refused", threw)
 } catch {
     check("bad input", false, "\(error)")
+}
+
+// MARK: - 10. Whole records trade places (rule 19)
+
+let switchLeadSong = MashupRenderFixtures.switchLead("synth-lead-switch")
+let switchGuestSong = MashupRenderFixtures.switchGuest()
+var switchRender: Rendered? = nil
+
+/// The power of the two drum parts together over the middle two bars of a band crossing centred on `c`, against the
+/// mean of the outgoing record's drums in the two bars before the crossing and the incoming record's in the two bars
+/// after it (dB). Two unrelated records crossed with gains that sum to one read about −2.3 dB here (−3 dB at the
+/// centre itself); an equal-power crossing reads 0.
+func crossingPower(_ r: Rendered, at c: Double, leadLeaves: Bool) -> Double {
+    let x = r.render, bar = r.plan.barSeconds, cross = MashupRenderer.bandCrossBars * bar
+    func power(_ tap: [Float], _ t0: Double, _ t1: Double) -> Double { pow(10, rmsDb(tap, from: t0, to: t1) / 10) }
+    let centre = power(x.leadDrums, c - bar, c + bar) + power(x.guestDrums, c - bar, c + bar)
+    let outgoing = power(leadLeaves ? x.leadDrums : x.guestDrums, c - cross - 2 * bar, c - cross)
+    let incoming = power(leadLeaves ? x.guestDrums : x.leadDrums, c + cross, c + cross + 2 * bar)
+    return 10 * log10(centre / ((outgoing + incoming) / 2))
+}
+
+do {
+    let r = try renderPair(switchLeadSong, switchGuestSong)
+    switchRender = r
+    describe("switch", r)
+    print(r.gate.text)
+    print(r.glitches.text)
+    let x = r.render, rep = x.report, d = rep.report, bar = r.plan.barSeconds
+    check("switch: the two voices are the same kind, so whole records trade places (rule 19)",
+          r.plan.settings.style == .switchRecords && !r.plan.turns.isEmpty,
+          "\(r.plan.settings.style.rawValue), \(r.plan.turns.count) turn(s): \(r.plan.settings.switchBecause ?? "no reason recorded")")
+    universalChecks("switch", r)
+    guard let turn = r.plan.turns.first, let heard = d.turns.first, x.guestDrums.count == x.channels[0].count else {
+        throw Missing("the plan has no turn, or the render kept no guest drums")
+    }
+    let S = turn.plannedIn, E = turn.plannedOut, cross = MashupRenderer.bandCrossBars * bar
+    info(String(format: "   turn 1: clip from %.2f s (%d lead-in bars); the bands cross around %.2f and %.2f s; the voices change at %.2f and %.2f s",
+                turn.clipStart, turn.leadInBars, S, E, heard.handoffIn, heard.handoffOut))
+    barTable("switch", r, bars: Int(S / bar) - 4, Int(S / bar) + 4)
+    barTable("switch", r, bars: Int(E / bar) - 4, Int(E / bar) + 4)
+
+    // The crossfade as automation: each record's band carries a lane, and the two lanes overlap.
+    let leadBand = x.automation.first { $0.target == "lead body bass" && $0.lane.name.hasPrefix("band makes way") }?.lane
+    let guestBand = x.automation.first { $0.target == "guest turn 1 bass" && $0.lane.name.contains("band comes in") }?.lane
+    if let leadBand, let guestBand {
+        var notes: [String] = []
+        var ok = true
+        for (label, c) in [("in", S), ("out", E)] {
+            var worstSum = 0.0, both = 0, total = 0
+            for s in stride(from: Int((c - cross) * fs), through: Int((c + cross) * fs), by: 21) {
+                let p = leadBand.value(atSample: s, sampleRate: fs), q = guestBand.value(atSample: s, sampleRate: fs)
+                worstSum = max(worstSum, abs(p + q - 1))
+                total += 1
+                if p > 0.01 && q > 0.01 { both += 1 }
+            }
+            let mid = Int((c * fs).rounded())
+            let centre = min(leadBand.value(atSample: mid, sampleRate: fs), guestBand.value(atSample: mid, sampleRate: fs))
+            let overlapBars = Double(both) / Double(total) * 2 * MashupRenderer.bandCrossBars
+            ok = ok && worstSum < 1e-9 && overlapBars > 3.4 && centre > 0.45
+            notes.append(String(format: "%@: both above 0.01 for %.2f bars, the gains sum to 1 within %.1e, the lower gain at the centre is %.3f", label, overlapBars, worstSum, centre))
+        }
+        check("rule 19: the two bands cross over four bars centred on each edge of the turn — a real overlap, the gains summing to one, neither near silence where they meet",
+              ok, notes.joined(separator: "; "))
+    } else {
+        check("rule 19: the band crossfade is automation on both records", false, "lanes not found")
+    }
+
+    // The same on the rendered drums.
+    let guestBefore = rmsDb(x.guestDrums, from: 0, to: S - cross - 0.05), guestAfter = rmsDb(x.guestDrums, from: E + cross + 0.05, to: r.duration)
+    let leadMid = rmsDb(x.leadDrums, from: S + cross + 0.05, to: E - cross - 0.05), guestMid = rmsDb(x.guestDrums, from: S + cross + 0.05, to: E - cross - 0.05)
+    let inCrossings = [rmsDb(x.leadDrums, from: S, to: S + bar), rmsDb(x.guestDrums, from: S - bar, to: S),
+                       rmsDb(x.leadDrums, from: E - bar, to: E), rmsDb(x.guestDrums, from: E, to: E + bar)]
+    check("rule 19: on the rendered drums — mid-turn only the guest's play, outside the crossings only the lead's, and inside each crossing both are heard",
+          guestBefore < -120 && guestAfter < -120 && leadMid < -120 && guestMid > -45 && inCrossings.min()! > -50,
+          String(format: "guest's drums %.0f dB before and %.0f dB after its turn, %.1f dB mid-turn; lead's %.0f dB mid-turn; the fainter record in each half-crossing %@ dB",
+                 guestBefore, guestAfter, guestMid, leadMid, inCrossings.map { String(format: "%.1f", $0) }.joined(separator: ", ")))
+    let leadVoiceMid = rmsDb(x.leadVoice, from: heard.handoffIn + 2 * bar, to: heard.handoffOut - 2 * bar)
+    let guestVoiceMid = rmsDb(x.guestVoice, from: heard.handoffIn + 2 * bar, to: heard.handoffOut - 2 * bar)
+    check("switch: one voice in front — mid-turn the lead's voice is out and the guest's is in", leadVoiceMid < -80 && guestVoiceMid > -35,
+          String(format: "lead %.0f dB, guest %.1f dB", leadVoiceMid, guestVoiceMid))
+
+    // The energy through each crossing, measured on the two drum taps: under the prototype's law (the two gains sum
+    // to one, the default) and under the equal-power option (the two powers sum to one).
+    var equalPower = MashupRenderer.Options()
+    equalPower.bandCrossfade = .equalPower
+    let q = try renderPair(switchLeadSong, switchGuestSong, options: equalPower)
+    let held = [crossingPower(r, at: S, leadLeaves: true), crossingPower(r, at: E, leadLeaves: false)]
+    let heldEqual = [crossingPower(q, at: S, leadLeaves: true), crossingPower(q, at: E, leadLeaves: false)]
+    check("rule 19: through the middle of each crossing the two drum parts together stay within 4 dB of the mean of the two sides (gains summing to one: about −2.3 dB for unrelated records)",
+          held.min()! >= -4 && held.max()! <= 1.5, "in \(f2(held[0])) dB, out \(f2(held[1])) dB")
+    check("rule 19: with the equal-power option they hold that mean within 1.5 dB, and the render passes the gate and the glitch checks too",
+          heldEqual.allSatisfy { abs($0) <= 1.5 } && q.gate.passed && q.glitches.passed,
+          "in \(f2(heldEqual[0])) dB, out \(f2(heldEqual[1])) dB; gate \(q.gate.passed ? "passes" : q.gate.failures.map { $0.id.rawValue }.joined(separator: ", "))")
+
+    // One automation model for offline and live: any lane of this render evaluated in 512-sample blocks gives the
+    // gains of one pass, so nothing can step at a render-block boundary.
+    var lanes: [MashupGainLane] = []
+    for entry in x.automation where lanes.last != entry.lane { lanes.append(entry.lane) }
+    var blockWorst: Float = 0, windows = 0
+    for lane in lanes {
+        var centres = lane.keys.map(\.time)
+        for (a, b) in zip(lane.keys, lane.keys.dropFirst()) { centres.append((a.time + b.time) / 2) }
+        for c in centres {
+            let from = max(0, Int((c - 0.25) * fs)), count = Int(0.5 * fs)
+            let whole = lane.fill(from: from, count: count, sampleRate: fs)
+            var i = 0
+            while i < count {
+                let n = min(512, count - i)
+                let part = lane.fill(from: from + i, count: n, sampleRate: fs)
+                for j in 0..<n { blockWorst = max(blockWorst, abs(part[j] - whole[i + j])) }
+                i += n
+            }
+            windows += 1
+        }
+    }
+    check("automation: every lane of the switch render, evaluated in 512-sample blocks, gives the gains of a single pass (no step at a block boundary)",
+          blockWorst == 0 && lanes.count > 20, "\(lanes.count) lanes, \(windows) half-second windows around their keys; largest difference \(blockWorst)")
+
+    // The report: the prototype's keys for the drums and the peak.
+    let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(rep)) as! [String: Any]
+    let inner = json["report"] as? [String: Any]
+    let firstTurn = (inner?["turns"] as? [[String: Any]])?.first
+    check("switch: the report carries the prototype's keys for the drums (report.zero_ms, lead_rel_ms, lead_phase_conf, turns[].lag_ms)",
+          (json["style"] as? String) == "switch" && inner?["zero_ms"] is Int && inner?["lead_rel_ms"] is Int && inner?["lead_phase_conf"] is Double && firstTurn?["lag_ms"] is Int)
+
+    // A guest record mastered 6 dB quieter is brought up to the lead's (mashup.scale: level with it over their choruses).
+    let quietGuest = MashupRenderFixtures.switchGuest("synth-guest-quiet", level: 0.5)
+    let w = try renderPair(switchLeadSong, quietGuest)
+    describe("switch, a guest record 6 dB quieter", w)
+    universalChecks("quiet guest", w)
+    // The lead's chorus drums where they play alone at full level (clear of the crossings), and the guest's chorus
+    // drums over the second half of its turn (its last two blocks are its choruses).
+    let alone = w.plan.turns.first.flatMap { wt in
+        w.plan.sections.filter { $0.label == .chorus && $0.singer == nil }.map { s -> (Double, Double) in
+            let t0 = Double(s.start) * bar, t1 = Double(s.start + s.bars) * bar
+            return t1 <= wt.plannedIn ? (t0, min(t1, wt.plannedIn - cross)) : (max(t0, wt.plannedOut + cross), t1)
+        }.first { $0.1 - $0.0 >= 2 * bar - 1e-6 }
+    }
+    if let wt = w.plan.turns.first, let alone, wt.guestBlocks.suffix(2).allSatisfy({ w.plan.guestLabels[$0].isChorus }) {
+        let leadChorus = rmsDb(w.render.leadDrums, from: alone.0, to: alone.1)
+        let guestChorus = rmsDb(w.render.guestDrums, from: wt.plannedOut - 6 * bar, to: wt.plannedOut - 2 * bar)
+        let same = rmsDb(x.guestDrums, from: E - 6 * bar, to: E - 2 * bar)
+        let gain = w.render.report.report.bandGainDb ?? .nan, gainBase = d.bandGainDb ?? .nan
+        check("rule 19: a guest record 6 dB quieter is raised 6 dB, so its drums sit level with the lead's chorus drums in the mix (within 1.5 dB)",
+              abs(gain - gainBase - 6.02) < 0.2 && abs(guestChorus - leadChorus) < 1.5 && abs(guestChorus - same) < 0.5,
+              String(format: "record gain %+.2f dB (%+.2f dB for the full-level guest); its chorus drums %.1f dB against the lead's %.1f dB (%.1f dB for the full-level guest)",
+                     gain, gainBase, guestChorus, leadChorus, same))
+    } else {
+        check("rule 19: a quieter guest record is level-matched", false, "no two bars of a lead chorus clear of the crossings, or the turn does not end on the guest's choruses")
+    }
+} catch {
+    check("switch render", false, "\(error)")
+}
+
+// MARK: - 11. Two drum parts in a crossing land together (rule 9)
+
+do {
+    guard let base = switchRender, base.plan.turns.first != nil else { throw Missing("no switch render") }
+    let bar = base.plan.barSeconds, cross = MashupRenderer.bandCrossBars * bar
+    /// What the lag detector reads on the finished taps over the first crossing: the guest's drums against the running ones.
+    func apart(_ r: Rendered) -> Int {
+        let x = r.render, S = r.plan.turns[0].plannedIn
+        let a = max(0, Int((S - cross) * fs)), b = min(x.guestDrums.count, Int((S + cross) * fs))
+        guard b > a else { return 0 }
+        var running = Array(x.leadDrums[a..<b])
+        if x.programmedKick.count >= b { for i in 0..<(b - a) { running[i] += x.programmedKick[a + i] } }
+        return MashupDSP.grooveLag(reference: running, drums: Array(x.guestDrums[a..<b]))
+    }
+    let tb = base.render.report.report.turns[0]
+    let apartBase = apart(base)
+
+    // The guest's drummer plays 25 ms behind its own bar lines.
+    let lateGuest = MashupRenderFixtures.switchGuest("synth-guest-late", drumsLateMs: 25)
+    let r = try renderPair(switchLeadSong, lateGuest)
+    describe("switch, the guest's drummer 25 ms late", r)
+    universalChecks("late drummer", r)
+    var unaligned = MashupRenderer.Options()
+    unaligned.alignDrums = false
+    let legacy = try renderPair(switchLeadSong, lateGuest, options: unaligned)
+    let t = r.render.report.report.turns[0], tl = legacy.render.report.report.turns[0]
+    let expected = 25 / r.plan.rates[1]
+    let measured = (t.measuredLagMs ?? -999) - (tb.measuredLagMs ?? 0)
+    check("rule 9: the renderer measures how late the guest's drums are against the running drums (25 ms of its record is \(f2(expected)) ms at the mix's tempo) and moves it by that",
+          abs(Double(measured) - expected) <= 3 && t.measuredLagMs == t.lagMs,
+          "measured \(t.measuredLagMs.map { "\($0)" } ?? "nothing") ms (the on-grid guest measures \(tb.measuredLagMs.map { "\($0)" } ?? "nothing") ms); moved \(t.lagMs) ms")
+    // On the finished taps the detector reads the aligned on-grid pair a few ms apart (two different kicks, each
+    // stretched its own way); that reading is the reference for "together".
+    let apartNew = apart(r), apartOld = apart(legacy)
+    check("rule 9: left where it was, the late drummer flams against the lead's — the unaligned crossing FAILS (the two parts more than 10 ms further apart than the on-grid pair)",
+          tl.lagMs == 0 && tl.measuredLagMs == t.measuredLagMs && abs(apartOld - apartBase) > 10,
+          "the finished drum taps read \(apartOld) ms; the pair whose guest plays on the grid reads \(apartBase) ms")
+    check("rule 9: moved by the measured lag, the two drum parts land where the on-grid pair's do (within 3 ms)", abs(apartNew - apartBase) <= 3,
+          "the finished drum taps read \(apartNew) ms; the on-grid pair reads \(apartBase) ms")
+    // The whole record moves: mid-turn, its voice and its drums are the unmoved render's, the lag earlier.
+    let k = Int((Double(t.lagMs) / 1000 * fs).rounded(.toNearestOrEven))
+    let m0 = Int((r.plan.turns[0].plannedIn + r.plan.turns[0].plannedOut) / 2 * fs)
+    var worst: Float = 0, level: Float = 0
+    for i in m0..<(m0 + 88_200) {
+        worst = max(worst, abs(r.render.guestVoice[i] - legacy.render.guestVoice[i + k]), abs(r.render.guestDrums[i] - legacy.render.guestDrums[i + k]))
+        level = max(level, abs(r.render.guestVoice[i]), abs(r.render.guestDrums[i]))
+    }
+    check("rule 9: the guest moves as one record — mid-turn its voice and drums are the unmoved render's, \(k) samples earlier", k != 0 && worst <= 1e-6 && level > 0.01,
+          "largest difference \(worst) on taps peaking at \(f3(Double(level)))")
+
+    // An early drummer is moved the other way.
+    let earlyGuest = MashupRenderFixtures.switchGuest("synth-guest-early", drumsLateMs: -25)
+    let e = try renderPair(switchLeadSong, earlyGuest)
+    let te = e.render.report.report.turns[0]
+    universalChecks("early drummer", e)
+    check("rule 9: an early drummer is moved the other way, and lands where the on-grid pair's does too",
+          abs(Double((te.measuredLagMs ?? 999) - (tb.measuredLagMs ?? 0)) + expected) <= 3 && te.measuredLagMs == te.lagMs && abs(apart(e) - apartBase) <= 3,
+          "measured \(te.measuredLagMs.map { "\($0)" } ?? "nothing") ms, moved \(te.lagMs) ms; the finished drum taps read \(apart(e)) ms (on-grid pair \(apartBase) ms)")
+
+    // A reading beyond 40 ms is not a groove offset the detector can be trusted on: the record stays where it is.
+    let farGuest = MashupRenderFixtures.switchGuest("synth-guest-far", drumsLateMs: 55)
+    let far = try renderPair(switchLeadSong, farGuest)
+    let tf = far.render.report.report.turns[0]
+    universalChecks("drummer 55 ms late", far)
+    check("rule 9: a lag read beyond 40 ms is reported and not used", abs(tf.measuredLagMs ?? 0) > MashupRenderer.maxLagMs && tf.lagMs == 0,
+          "measured \(tf.measuredLagMs.map { "\($0)" } ?? "nothing") ms, moved \(tf.lagMs) ms")
+} catch {
+    check("drum alignment", false, "\(error)")
+}
+
+// MARK: - 12. The programmed kick, and one kick at a time (rule 9)
+
+do {
+    guard let base = switchRender else { throw Missing("no switch render") }
+    let barKickLead = MashupRenderFixtures.switchLead("synth-lead-barkick", fourOnTheFloor: false)
+
+    // The measurements the decision rests on, straight on the fixtures (the first chorus block starts at bar 12).
+    let floorScore = MashupDSP.fourFloor(drums: switchLeadSong.stems.drums, song: switchLeadSong.analysis, bar: 12)
+    let barScore = MashupDSP.fourFloor(drums: barKickLead.stems.drums, song: barKickLead.analysis, bar: 12)
+    check("four-on-the-floor measure: a kick on every beat scores near 1, a kick on the bar only scores low", floorScore > 0.8 && barScore < 0.3,
+          String(format: "%.2f and %.2f (a programmed kick is added under %.2f)", floorScore, barScore, MashupRenderer.fourFloorLimit))
+    let zeros: [(bpm: Double, ms: Int)] = [(100, -51), (124, -67), (87, -43), (94, -49), (99, -49), (80, -33)]
+    let read = zeros.map { MashupDSP.gridPhase(drums: MashupDSP.kickBus(bars: 16, bar: 240 / $0.bpm), bar: 240 / $0.bpm).ms }
+    check("grid phase: a kick exactly on the grid reads the prototype's zero at each of the six reference tempos", read == zeros.map(\.ms),
+          "\(read) ms at \(zeros.map { Int($0.bpm) }) bpm")
+    // The same 16 bars of kick played 20 ms late read 20 ms later. (On a whole record's drums the detector does not
+    // settle: see the confidence each render reports, against the 1.5 the engine asks for before it uses the reading.)
+    let grid = MashupDSP.kickBus(bars: 16, bar: 2.0)
+    let onGrid = MashupDSP.gridPhase(drums: grid, bar: 2.0), behind = MashupDSP.gridPhase(drums: MashupDSP.shifted(grid, ms: -20), bar: 2.0)
+    let wholeRecord = MashupDSP.gridPhase(drums: MashupDSP.mono(switchLeadSong.stems.drums), bar: switchLeadSong.analysis.barSeconds)
+    check("grid phase: 16 bars of kick played 20 ms late read 20 ms later", abs(behind.ms - onGrid.ms - 20) <= 1,
+          "\(onGrid.ms) ms and \(behind.ms) ms (confidence \(f2(onGrid.confidence)) and \(f2(behind.confidence)); a whole record's drums: \(wholeRecord.ms) ms at confidence \(f2(wholeRecord.confidence)))")
+
+    let r = try renderPair(barKickLead, switchGuestSong)
+    describe("programmed kick", r)
+    print(r.gate.text)
+    let x = r.render, d = x.report.report, bar = r.plan.barSeconds, beat = bar / 4
+    let bd = base.render.report.report
+    let chorusBars = r.plan.sections.filter { $0.label.isChorus }.reduce(0) { $0 + $1.bars }
+    let asked = d.programmedKick && (d.fourFloor ?? 1) < MashupRenderer.fourFloorLimit && d.kickBars == chorusBars && chorusBars > 0
+    let notAsked = !bd.programmedKick && (bd.fourFloor ?? 0) >= MashupRenderer.fourFloorLimit && base.render.programmedKick.isEmpty && bd.kickBars == 0
+    check("rule 9: this lead's chorus has no kick on every beat, so a programmed one plays under each of its chorus bars; the lead with a kick on every beat gets none",
+          asked && notAsked,
+          String(format: "measure %.2f → kick under %d of %d chorus bars; the other lead measures %.2f → no kick", d.fourFloor ?? .nan, d.kickBars, chorusBars, bd.fourFloor ?? .nan))
+    universalChecks("programmed kick", r)
+    // Determinism through every path this render takes (whole records trading, the programmed kick, the moved
+    // guest, the peak, the riser).
+    let again = try renderPair(barKickLead, switchGuestSong)
+    let sameTaps = bitIdentical([again.render.leadVoice, again.render.guestVoice, again.render.leadDrums, again.render.guestDrums, again.render.programmedKick],
+                                [x.leadVoice, x.guestVoice, x.leadDrums, x.guestDrums, x.programmedKick])
+    check("programmed kick: two renders of the same input are bit-identical (the mix, both voice taps, both drum taps, the kick's tap) and carry the same automation",
+          bitIdentical(again.render.channels, x.channels) && sameTaps && again.render.automation == x.automation)
+    let kick = x.programmedKick
+    guard kick.count == x.channels[0].count, let turn = r.plan.turns.first else { throw Missing("no programmed-kick tap, or no turn") }
+    let S = turn.plannedIn, E = turn.plannedOut, cross = MashupRenderer.bandCrossBars * bar
+    barTable("kick", r, bars: Int(S / bar) - 4, Int(E / bar) + 4)
+
+    // On the tap: a kick on every beat of every chorus bar, nothing anywhere else.
+    let moved = Double(d.leadRelMs) / 1000
+    let dropRange = d.peak.map { $0.t..<$0.final }
+    var beats = 0, missing = 0, otherBars = 0, spill = 0
+    for s in r.plan.sections {
+        for b in s.start..<(s.start + s.bars) {
+            let t0 = Double(b) * bar
+            if s.label.isChorus {
+                for p in 0..<4 {
+                    let t = t0 + Double(p) * beat + moved
+                    if t + 0.06 > d.lastWord || (dropRange?.contains(t) ?? false) || (dropRange?.contains(t + 0.06) ?? false) { continue }
+                    beats += 1
+                    if rmsDb(kick, from: t + 0.005, to: t + 0.055) < -20 { missing += 1 }
+                }
+            } else {
+                otherBars += 1
+                if rmsDb(kick, from: t0 + 0.05, to: t0 + bar - 0.05) > -100 { spill += 1 }
+            }
+        }
+    }
+    check("rule 9: on the kick's tap there is a kick on every beat of every chorus bar and nothing in any other bar", beats > 0 && missing == 0 && spill == 0,
+          "\(beats - missing) of \(beats) beats carry it; \(spill) of \(otherBars) other bars have any")
+    let kickClips = x.placements.filter { $0.name.hasPrefix("programmed kick") }
+    var runStarts: [Int] = []
+    for (i, s) in r.plan.sections.enumerated() where s.label.isChorus && (i == 0 || !r.plan.sections[i - 1].label.isChorus) { runStarts.append(s.start) }
+    let late = Int((Double(d.leadRelMs) / 1000 * fs).rounded(.toNearestOrEven))
+    let expectedStarts = runStarts.map { Int((Double($0) * bar * fs).rounded(.toNearestOrEven)) + late }
+    // The engine moves the kick onto the lead's own drum phase only when its detector is sure of it (1.5) and the
+    // offset is within 40 ms; otherwise the kick sits on the bar lines.
+    let phaseUsed = d.leadRelMs != 0
+    let phaseAllowed = d.leadPhaseConfidence >= MashupRenderer.gridPhaseConfidence && abs(d.leadRelMs) <= MashupRenderer.maxLagMs
+    check("rule 9: one kick clip per run of chorus bars, on its bar line (moved by the lead's own drum phase only when the detector is sure of it), on the beat bus at 0.8",
+          kickClips.map(\.startSample) == expectedStarts && kickClips.allSatisfy { abs($0.gain - 0.8) < 1e-6 && $0.bus == "beat" } && (!phaseUsed || phaseAllowed),
+          String(format: "%d clip(s) at samples %@; bar lines %@ moved %d ms (drum phase confidence %.2f, used from %.1f)", kickClips.count, "\(kickClips.map(\.startSample))",
+                 "\(runStarts)", d.leadRelMs, d.leadPhaseConfidence, MashupRenderer.gridPhaseConfidence))
+
+    // One kick at a time: where the programmed kick plays, a record's own kick band makes way.
+    var twoKicks = MashupRenderer.Options()
+    twoKicks.oneKick = false
+    let legacy = try renderPair(barKickLead, switchGuestSong, options: twoKicks)
+    func clear(_ s: MashupSection) -> Bool {  // a block the lead plays alone, away from the crossings, the drop and the ending
+        let t0 = Double(s.start) * bar, t1 = Double(s.start + s.bars) * bar
+        let awayFromTurn = t1 <= S - cross || t0 >= E + cross
+        let awayFromDrop = dropRange.map { t1 <= $0.lowerBound - bar || t0 >= $0.upperBound } ?? true
+        return s.singer == nil && awayFromTurn && awayFromDrop && t1 <= d.lastWord
+    }
+    guard let alone = r.plan.sections.first(where: { $0.label.isChorus && clear($0) }), let verse = r.plan.sections.first(where: { !$0.label.isChorus && clear($0) }) else {
+        throw Missing("no chorus block and verse block the lead plays alone")
+    }
+    let a0 = Double(alone.start) * bar, a1 = a0 + Double(alone.bars) * bar
+    let kickLow = lowDb(kick, from: a0, to: a1)
+    let ownNew = lowDb(x.leadDrums, from: a0, to: a1), ownOld = lowDb(legacy.render.leadDrums, from: a0, to: a1)
+    check("rule 9: with the lead's own kick left under the programmed one (the old behaviour) there are two kicks — the one-kick check FAILS (own kick band within 20 dB of the programmed kick)",
+          ownOld > kickLow - 20, String(format: "under 120 Hz: the lead's drums %.1f dB, the programmed kick %.1f dB", ownOld, kickLow))
+    check("rule 9: one kick at a time — under the programmed kick the lead's own kick band is at least 20 dB below it", ownNew <= kickLow - 20,
+          String(format: "under 120 Hz: the lead's drums %.1f dB, the programmed kick %.1f dB", ownNew, kickLow))
+    let v0 = Double(verse.start) * bar, v1 = v0 + Double(verse.bars) * bar
+    let verseNew = lowDb(x.leadDrums, from: v0, to: v1), verseOld = lowDb(legacy.render.leadDrums, from: v0, to: v1)
+    check("rule 9: where no programmed kick plays, the lead's own kick is untouched", abs(verseNew - verseOld) < 0.05 && verseNew > -60,
+          String(format: "under 120 Hz in a verse: %.2f dB, and %.2f dB with the rule off", verseNew, verseOld))
+    // The guest's record under its own turn: the stretch of the turn where its band is fully up (clear of the
+    // crossings), on bars the lead's structure calls chorus (the programmed kick plays) and on bars it does not.
+    func insideTurn(_ wanted: (MashupSection) -> Bool) -> (Double, Double)? {
+        r.plan.sections.filter { $0.singer != nil && wanted($0) }.map { s -> (Double, Double) in
+            (max(Double(s.start) * bar, S + cross), min(Double(s.start + s.bars) * bar, E - cross))
+        }.first { $0.1 - $0.0 >= 2 * bar - 1e-6 }
+    }
+    if let g = insideTurn({ $0.label.isChorus }) {
+        let there = lowDb(kick, from: g.0, to: g.1)
+        let guestNew = lowDb(x.guestDrums, from: g.0, to: g.1), guestOld = lowDb(legacy.render.guestDrums, from: g.0, to: g.1)
+        check("rule 9: the guest's own kick under the programmed one is two kicks as well — the old behaviour FAILS the one-kick check", guestOld > there - 20,
+              String(format: "under 120 Hz: the guest's drums %.1f dB, the programmed kick %.1f dB", guestOld, there))
+        check("rule 9: in the guest's turn too, its own kick band is at least 20 dB below the programmed kick wherever that plays", guestNew <= there - 20,
+              String(format: "under 120 Hz: the guest's drums %.1f dB, the programmed kick %.1f dB", guestNew, there))
+    } else {
+        check("rule 9: the guest's own kick makes way under the programmed one", false, "this plan has no two chorus bars of the lead under the guest's turn clear of the crossings")
+    }
+    if let g = insideTurn({ !$0.label.isChorus }) {
+        let guestNew = lowDb(x.guestDrums, from: g.0, to: g.1), guestOld = lowDb(legacy.render.guestDrums, from: g.0, to: g.1)
+        // (The 30 ms over which the kick band returns at the bar line falls inside this stretch.)
+        check("rule 9: where no programmed kick plays under its turn, the guest's own kick is untouched", abs(guestNew - guestOld) < 0.2 && guestNew > -60,
+              String(format: "under 120 Hz: %.2f dB, and %.2f dB with the rule off", guestNew, guestOld))
+    } else {
+        check("rule 9: where no programmed kick plays under its turn, the guest's own kick is untouched", false, "this plan has no such bars")
+    }
+} catch {
+    check("programmed kick", false, "\(error)")
+}
+
+// MARK: - 13. The peak moment (rule 21) and the riser
+
+do {
+    guard let r = switchRender else { throw Missing("no switch render") }
+    let x = r.render, rep = x.report, d = rep.report, bar = r.plan.barSeconds
+    guard let p = d.peak, let planned = r.plan.peak, p.callTimes.count == 2 else { throw Missing("the switch plan has no peak moment") }
+    barTable("peak", r, bars: Int(p.t / bar) - 2, Int(p.final / bar) + 2)
+    let Lc = p.callSeconds
+    let D = max(1, min(4, Int(((2 * Lc + 0.2) / bar).rounded(.up))))
+    check("rule 21: the drop is sized to the call as rendered (twice the call and a breath, in whole bars, one to four) and ends on the final chorus's downbeat",
+          p.bars == D && abs(p.t - (p.final - Double(D) * bar)) < 1e-9 && p.final == planned.final && p.callSource == planned.callSource,
+          String(format: "a %.2f s call → %d bar(s), %.2f s to %.2f s (the planner estimated %d)", Lc, p.bars, p.t, p.final, p.plannedBars))
+    let mono = AutoRenderMeters.monoMean(x.channels).map { Float($0) }
+    // The same render without the riser: there, the stretch of the drop before the first call holds only what the
+    // drop leaves of the music.
+    let dry = try renderPair(switchLeadSong, switchGuestSong, riser: false)
+    let dryMono = AutoRenderMeters.monoMean(dry.render.channels).map { Float($0) }
+    let gap0 = p.t + 0.1, gap1 = p.callTimes[0] - 0.02
+    let before = rmsDb(dryMono, from: p.t - bar, to: p.t - 0.05), left = rmsDb(dryMono, from: gap0, to: gap1)
+    let lowBefore = lowDb(dryMono, from: p.t - bar, to: p.t - 0.05, under: 150), lowLeft = lowDb(dryMono, from: gap0, to: gap1, under: 150)
+    let voiceDrop = rmsDb(x.leadVoice, from: p.t + 0.05, to: p.final - 0.01)
+    check("rule 21: over the drop the lead's voice is out and the low end is gone (at least 30 dB down under 150 Hz), while the music is thinned to its top end, not silenced",
+          gap1 - gap0 > 0.2 && voiceDrop < -100 && lowLeft < lowBefore - 30 && left < before - 6 && left > -70,
+          String(format: "before the first call, without the riser: the mix %.1f dB → %.1f dB, under 150 Hz %.1f dB → %.1f dB; lead voice %.0f dB over the drop",
+                 before, left, lowBefore, lowLeft, voiceDrop))
+    let calls = p.callTimes.map { rmsDb(x.guestVoice, from: $0 + 0.05, to: $0 + Lc - 0.1) }
+    let callLoudness = MashupDSP.loudness(Array(x.guestVoice[Int(p.callTimes[0] * fs)..<Int((p.callTimes[0] + Lc) * fs)]))
+    check("rule 21: the guest's line is called out twice over the drop, the second call ending just before the downbeat",
+          calls.allSatisfy { $0 > -45 } && abs(calls[0] - calls[1]) < 1.0 && p.callTimes[0] >= p.t + 0.05 - 1e-9 && abs(p.callTimes[1] + Lc + 0.05 - p.final) < 1e-6,
+          String(format: "calls at %.2f and %.2f s, %.1f and %.1f dB on the guest's tap; the second ends %.0f ms before the downbeat", p.callTimes[0], p.callTimes[1], calls[0], calls[1],
+                 (p.final - p.callTimes[1] - Lc) * 1000))
+    check("rule 21: the call sits about 2 dB under the lead's chorus voice (within 1 LU of that, as mixed)", abs(callLoudness - (d.targetVoiceLUFS + MashupRenderer.peakCallDb)) < 1.0,
+          String(format: "the call as mixed %.2f LUFS against a chorus voice of %.2f LUFS (gain %+.2f dB)", callLoudness, d.targetVoiceLUFS, p.callGainDb))
+
+    // The return. The engine brought every bus back between two samples at the downbeat; the renderer ramps over
+    // the 5 ms before it.
+    var slam = MashupRenderer.Options()
+    slam.rampedSlam = false
+    let legacy = try renderPair(switchLeadSong, switchGuestSong, options: slam)
+    func dropLane(_ q: Rendered) -> MashupGainLane? { q.render.automation.first { $0.lane.name == "beat drop before the final chorus" }?.lane }
+    let stepOld = dropLane(legacy)?.largestStep(sampleRate: fs) ?? 0, stepNew = dropLane(r)?.largestStep(sampleRate: fs) ?? 1
+    let at = Int((p.final * fs).rounded())
+    let monoOld = AutoRenderMeters.monoMean(legacy.render.channels), monoNew = AutoRenderMeters.monoMean(x.channels)
+    let clickOld = MashupRenderChecks.seam(mono: monoOld, atSample: at), clickNew = MashupRenderChecks.seam(mono: monoNew, atSample: at)
+    let downbeatOld = rmsDb(monoOld.map { Float($0) }, from: p.final, to: p.final + 0.05), downbeatNew = rmsDb(mono, from: p.final, to: p.final + 0.05)
+    info(String(format: "   the return at %.2f s: largest sample step %.4f (%.1f× its surroundings) with the 5 ms ramp, %.4f (%.1f×) brought back between two samples; first 50 ms of the downbeat %.2f dB and %.2f dB",
+                p.final, clickNew?.step ?? 0, clickNew?.ratio ?? 0, clickOld?.step ?? 0, clickOld?.ratio ?? 0, downbeatNew, downbeatOld))
+    check("rule 21: every bus brought back between two samples is a step in an automated gain — the old return FAILS the no-step check", stepOld > 0.5,
+          String(format: "the gain changes by %.2f between two samples", stepOld))
+    check("rule 21: brought back over the 5 ms before the downbeat, the gain has no step, and the downbeat itself is whole (within 0.5 dB of the old one)",
+          stepNew <= 0.02 && abs(downbeatNew - downbeatOld) < 0.5, String(format: "fastest change %.4f per sample; downbeat %.2f dB against %.2f dB", stepNew, downbeatNew, downbeatOld))
+
+    // The riser into the final chorus.
+    guard let riser = riserAudio, let z = d.riser, let finalSection = r.plan.sections.first(where: { $0.label == .final }) else {
+        throw Missing("no riser in the render (is MIXR_SFX_DIR set?)")
+    }
+    let finalStart = Double(finalSection.start) * bar, seconds = Double(riser[0].count) / fs
+    let clip = x.placements.first { $0.name == "riser into the final chorus" }
+    check("riser: the app's own riser, whole, ends on the first final chorus's downbeat, on the effects bus at 0.125 (−18 dB)",
+          abs(z.end - finalStart) <= 1 / fs && abs(z.end - z.start - seconds) < 1e-9 && z.gain == 0.125 && clip?.bus == "fx" && clip?.frames == riser[0].count,
+          String(format: "%.2f s of riser from %.2f s to %.2f s; the final chorus starts at %.2f s", seconds, z.start, z.end, finalStart))
+    universalChecks("switch, no riser", dry)
+    let n = min(x.channels[0].count, dry.render.channels[0].count)
+    var diff = [Float](repeating: 0, count: n)
+    for i in 0..<n { diff[i] = 0.5 * ((x.channels[0][i] - dry.render.channels[0][i]) + (x.channels[1][i] - dry.render.channels[1][i])) }
+    let inside = rmsDb(diff, from: z.start, to: z.end), beforeRiser = rmsDb(diff, from: 0, to: z.start - 0.5), afterRiser = rmsDb(diff, from: z.end + 0.5, to: Double(n) / fs)
+    let a = Int((z.start * fs).rounded())
+    let wave = MashupDSP.mono(riser)
+    var num = 0.0, dd = 0.0, rr = 0.0
+    for i in 0..<wave.count where a + i < n {
+        num += Double(diff[a + i]) * Double(wave[i])
+        dd += Double(diff[a + i]) * Double(diff[a + i])
+        rr += Double(wave[i]) * Double(wave[i])
+    }
+    let similarity = num / ((dd * rr).squareRoot() + 1e-20), heardDb = 20 * log10(abs(num) / (rr + 1e-20) + 1e-12)
+    let m1 = rep.master, m0 = dry.render.report.master
+    let staged = 20 * log10(z.gain) + m1.headroomGainDb + m1.driveDb  // its gain on the bus, then the master's two gains
+    check("riser: against a render without it, the difference is the riser where it was placed at the level its gain and the master's give it (within 1 dB), and next to nothing anywhere else",
+          similarity > 0.9 && inside > max(beforeRiser, afterRiser) + 25 && abs(heardDb - staged) < 1.0,
+          String(format: "difference %.1f dB inside the riser's four seconds, %.1f dB before, %.1f dB after; correlation with the riser %.3f; heard at %.1f dB of its file level (staged at %.1f dB)",
+                 inside, beforeRiser, afterRiser, similarity, heardDb, staged))
+    info(String(format: "   riser file peak %.3f → %.3f in the mix bus; mix peak before the master %.3f with it, %.3f without; drive %.2f and %.2f dB; limiter %.2f and %.2f dB; true peak %.2f and %.2f dBTP",
+                Double(peak(riser)), Double(peak(riser)) * z.gain, m1.mixPeak, m0.mixPeak, m1.driveDb, m0.driveDb, m1.sustainedReductionDb, m0.sustainedReductionDb, m1.truePeakDb, m0.truePeakDb))
+    check("riser: it does not set the mix's peak or lean on the limiter (mix peak and sustained reduction unchanged within 0.1 dB)",
+          abs(20 * log10(m1.mixPeak / m0.mixPeak)) < 0.1 && abs(m1.sustainedReductionDb - m0.sustainedReductionDb) < 0.1,
+          String(format: "mix peak %+.3f dB, limiter %+.3f dB against the render without it", 20 * log10(m1.mixPeak / m0.mixPeak), m1.sustainedReductionDb - m0.sustainedReductionDb))
+} catch {
+    check("peak moment and riser", false, "\(error)")
+}
+
+// MARK: - 14. The other song underneath a chorus (rules 4 and 18)
+
+do {
+    guard let r = ringRender else { throw Missing("no ring render") }
+    let x = r.render, d = x.report.report, bar = r.plan.barSeconds
+    guard let planned = r.plan.backgroundLayers.first, let l = d.layers.first else { throw Missing("the ring plan has no background layer, or the render dropped it") }
+    let t0 = Double(MashupPlanner.introBars + 4 * l.leadBlock) * bar, t1 = t0 + Double(4 * l.blocks) * bar
+    barTable("layer", r, bars: Int(t0 / bar) - 1, Int(t1 / bar) + 1)
+    let under = 20 * log10(MashupPlanner.backgroundGain)
+    check("rule 4: the plan layers the other song under one of the lead's last choruses and the render carries it, set \(f2(-under)) dB under the front voice from its own rendered loudness",
+          r.plan.backgroundLayers.count == 1 && d.layers.count == 1 && l.leadBlock == planned.leadBlock && l.guestBlock == planned.guestBlock && l.blocks == planned.blocks
+            && abs(l.voiceLUFS + l.gainDb - (d.targetVoiceLUFS + under)) < 0.1,
+          String(format: "lead block %d, guest block %d: a voice of %.2f LUFS %+.2f dB against a front voice of %.2f LUFS", l.leadBlock, l.guestBlock, l.voiceLUFS, l.gainDb, d.targetVoiceLUFS))
+    let section = r.plan.sections[l.leadBlock]
+    check("rule 4: the section is marked as layered, sung by the lead", section.layer != nil && section.singer == nil && section.label.isChorus,
+          "\(section.label.rawValue), layer \(section.layer ?? "none"), singer \(section.singer ?? "the lead")")
+    // As mixed: the lead in front, the other voice under it.
+    let a = Int((t0 + 2 * bar) * fs), b = Int((t1 - bar) * fs)
+    let front = MashupDSP.loudness(Array(x.leadVoice[a..<b])), behind = MashupDSP.loudness(Array(x.guestVoice[a..<b]))
+    check("rules 4 and 18: as mixed, the lead stays in front and the other voice sits 8 dB under it (within 2 LU)", abs(behind - front - under) < 2,
+          String(format: "lead %.2f LUFS, the voice under it %.2f LUFS (%.2f LU apart)", front, behind, front - behind))
+    // It swells in over two bars and out over one.
+    let edge = x.automation.first { $0.target == "background layer 1 vocals" && $0.lane.name.hasPrefix("background voice") }?.lane
+    let clip = x.placements.first { $0.name == "background layer 1 vocals" }
+    let rise = rmsDb(x.guestVoice, from: t0, to: t0 + 0.25 * bar), full = rmsDb(x.guestVoice, from: t0 + 2 * bar, to: t1 - bar)
+    if let edge, let clip, edge.keys.count == 4 {
+        let end = Double(clip.startSample + clip.frames) / fs
+        let shape = abs(edge.keys[0].time - t0) < 0.001 && abs(edge.keys[1].time - (t0 + 2 * bar)) < 0.001 && abs(edge.keys[2].time - (end - bar)) < 0.001 && abs(edge.keys[3].time - end) < 0.001
+        check("rule 4: the layered voice swells in over two bars and out over one, with no step", shape && abs(end - t1) < 0.01 && edge.largestStep(sampleRate: fs) < 0.001 && rise < full - 15,
+              String(format: "up %.2f–%.2f s, down %.2f–%.2f s; the tap is %.1f dB in its first quarter bar and %.1f dB once it is up", edge.keys[0].time, edge.keys[1].time, edge.keys[2].time,
+                     edge.keys[3].time, rise, full))
+    } else {
+        check("rule 4: the layered voice swells in and out", false, "lane or clip not found")
+    }
+} catch {
+    check("background layer", false, "\(error)")
 }
 
 print("\n\(passes) passed, \(failures) failed")

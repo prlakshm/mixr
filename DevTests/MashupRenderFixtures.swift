@@ -31,6 +31,14 @@ struct SynthSongSpec {
     var cutBars = 0
     /// Voice harmonics (relative amplitudes), so two songs can sound different.
     var harmonics: [Double] = [1, 0.5, 0.25]
+    /// Milliseconds the kit (kick and hats) sits behind the bar lines the analysis gives: a drummer who plays late
+    /// (negative: early).
+    var drumsLateMs = 0.0
+    /// A chorus phrase's hook is a line of its own: the transcript also marks a line end after this many words
+    /// (nil: the whole seven-word phrase is one line).
+    var hookWords: Int? = nil
+    /// The whole record's level (linear): a record mastered quieter or louder than the other one.
+    var level = 1.0
 }
 
 struct SynthSong {
@@ -121,18 +129,19 @@ enum MashupRenderFixtures {
         let hatLen = Int(0.03 * fs)
         var beatIndex = 0
         var t = 0.0
+        let late = spec.drumsLateMs / 1000
         while t < total {
-            let i0 = Int((t * fs).rounded())
+            let i0 = Int(((t + late) * fs).rounded())
             let onBar = beatIndex % 4 == 0
             if spec.fourOnTheFloor || onBar {
-                for j in 0..<kickLen where i0 + j < n {
+                for j in 0..<kickLen where i0 + j >= 0 && i0 + j < n {
                     let v = Float(0.4 * kick[j])
                     drumsL[i0 + j] += v; drumsR[i0 + j] += v
                 }
             }
-            let h0 = Int(((t + beat / 2) * fs).rounded())
+            let h0 = Int(((t + beat / 2 + late) * fs).rounded())
             var previous = 0.0
-            for j in 0..<hatLen where h0 + j < n {
+            for j in 0..<hatLen where h0 + j >= 0 && h0 + j < n {
                 let x = rng.bipolar()
                 let env = (j < 44 ? Double(j) / 44 : 1) * exp(-Double(j) / (0.008 * fs))
                 let v = (x - previous) * 0.5 * env * 0.1  // differenced noise: mostly highs
@@ -214,7 +223,7 @@ enum MashupRenderFixtures {
                         let start = phraseStart + Double(w) * beat + 0.02
                         note(start: start, length: 0.7 * beat, hz: spec.root * 2 * melody[w], level: level)
                         wordTimes.append(start)
-                        wordEnds.append(spec.linesMarked && w == 6)
+                        wordEnds.append(spec.linesMarked && (w == 6 || (kind == "c" && spec.hookWords.map { w == $0 - 1 } ?? false)))
                     }
                     sungBars.insert(b * 4 + p * 2); sungBars.insert(b * 4 + p * 2 + 1)
                     voicedBars.insert(b * 4 + p * 2); voicedBars.insert(b * 4 + p * 2 + 1)
@@ -239,6 +248,12 @@ enum MashupRenderFixtures {
             let g = Float(0.5 + 0.5 * cos(Double.pi * Double(j) / Double(closing)))
             let i = n - closing + j
             drumsL[i] *= g; drumsR[i] *= g; bassL[i] *= g; bassR[i] *= g; otherL[i] *= g; otherR[i] *= g; vocalsL[i] *= g; vocalsR[i] *= g
+        }
+        if spec.level != 1 {
+            let g = Float(spec.level)
+            for i in 0..<n {
+                drumsL[i] *= g; drumsR[i] *= g; bassL[i] *= g; bassR[i] *= g; otherL[i] *= g; otherR[i] *= g; vocalsL[i] *= g; vocalsR[i] *= g
+            }
         }
         let stems = MashupStems(vocals: [vocalsL, vocalsR], drums: [drumsL, drumsR], bass: [bassL, bassR], other: [otherL, otherR])
 
@@ -323,5 +338,21 @@ enum MashupRenderFixtures {
     static func guest(_ id: String = "synth-guest", pattern: String = "ivvccvvccc", linesMarked: Bool = true, timbre: Double = 5, grid: Double = 1) -> SynthSong {
         make(SynthSongSpec(id: id, bpm: 112, pattern: pattern, root: 146.83, pitchClass: 2, timbre: timbre, grid: grid, seed: 23,
                            linesMarked: linesMarked, harmonics: [1, 0.2, 0.4, 0.1]))
+    }
+
+    // Songs for the pairs where whole records trade places (the two voices are "the same kind", timbre 0).
+
+    /// A lead with a long verse stretch between its first chorus and its last, so a guest turn ends well before the
+    /// final chorus and the peak moment has room. `fourOnTheFloor: false` leaves its chorus with a kick on the bar
+    /// only, which asks for the programmed kick.
+    static func switchLead(_ id: String, fourOnTheFloor: Bool = true) -> SynthSong {
+        make(SynthSongSpec(id: id, bpm: 120, pattern: "ivvccvvvvvvccccco", root: 130.81, pitchClass: 0, timbre: 0, seed: 11,
+                           fourOnTheFloor: fourOnTheFloor))
+    }
+
+    /// A guest with the lead's kind of voice and four sung blocks: one turn. Its chorus hook is a three-word line.
+    static func switchGuest(_ id: String = "synth-guest-switch", drumsLateMs: Double = 0, level: Double = 1) -> SynthSong {
+        make(SynthSongSpec(id: id, bpm: 112, pattern: "ivvcco", root: 146.83, pitchClass: 2, timbre: 0, seed: 23,
+                           harmonics: [1, 0.2, 0.4, 0.1], drumsLateMs: drumsLateMs, hookWords: 3, level: level))
     }
 }

@@ -20,7 +20,18 @@ import Foundation
 //     listed in `MashupRender.automation`. There is no other time-varying gain, and no lane contains a step.
 //   * Three transition rules are built in, each with a switch that restores the old behaviour for regression
 //     tests only: the loop-seam microfade (rule 26), the overlapped join after the body (rule 27), and a voice
-//     that is never cut at a fade ending (rule 28).
+//     that is never cut at a fade ending (rule 28). So are one kick at a time and the drum alignment (rule 9), and
+//     the ramp that brings the final chorus back after the peak's beat drop (rule 21).
+//
+// What a render is made of, in the order it is mixed:
+//   1. the lead's body, one continuous stretch per stem, with per-section stem levels; when the lead's chorus has
+//      no kick on every beat, a programmed kick under its chorus bars (its own kick filtered out from under it);
+//   2. the guest's turns: its voice over the lead's band (layer), or its whole record with the two bands crossing
+//      over four bars and the guest moved onto the running drums (switch);
+//   3. the guest underneath the lead's last chorus (background layer);
+//   4. the peak moment: a beat drop with the guest's anchor line called out twice;
+//   5. the intro build, a sung teaser, the riser into the final chorus;
+//   6. the ending (ring, play out, fade, record stop), the master and the end trim.
 //
 // Passing the quality gate and the parity checks is necessary, not sufficient: nothing here is a claim about
 // how a render sounds.
@@ -103,13 +114,18 @@ nonisolated struct MashupRenderInput: Sendable {
     var guest: MashupSongAnalysis
     var leadStems: MashupStems
     var guestStems: MashupStems
+    /// The riser sound effect that runs up to the final chorus (the app's Resources/SFX/riser.wav: mono or stereo
+    /// Float32 at 44.1 kHz). nil renders without one.
+    var riser: [[Float]]?
 
-    init(plan: MashupPlan, lead: MashupSongAnalysis, guest: MashupSongAnalysis, leadStems: MashupStems, guestStems: MashupStems) {
+    init(plan: MashupPlan, lead: MashupSongAnalysis, guest: MashupSongAnalysis, leadStems: MashupStems, guestStems: MashupStems,
+         riser: [[Float]]? = nil) {
         self.plan = plan
         self.lead = lead
         self.guest = guest
         self.leadStems = leadStems
         self.guestStems = guestStems
+        self.riser = riser
     }
 }
 
@@ -150,6 +166,50 @@ nonisolated struct MashupRenderReport: Codable, Sendable {
         var layer: String?
     }
 
+    /// The peak moment as rendered (rule 21).
+    struct Peak: Codable, Sendable {
+        /// Output seconds where the beat drops out, the bars it stays out, and where the final chorus comes in.
+        var t: Double
+        var bars: Int
+        var final: Double
+        /// Guest source seconds of the line that is called out twice.
+        var callSource: [Double]
+        /// The rendered call: its length, where its two copies start, and its gain.
+        var callSeconds: Double
+        var callTimes: [Double]
+        var callGainDb: Double
+        /// The drop's length as the planner estimated it from the source span.
+        var plannedBars: Int
+
+        enum CodingKeys: String, CodingKey {
+            case t, bars, final
+            case callSource = "call_src", callSeconds = "call_s", callTimes = "call_t", callGainDb = "call_gain_db", plannedBars = "planned_bars"
+        }
+    }
+
+    /// A background layer as rendered: the guest underneath the lead's last chorus.
+    struct Layer: Codable, Sendable {
+        var leadBlock: Int
+        var guestBlock: Int
+        var blocks: Int
+        /// The gain applied, including the 8 dB a background voice sits under the front one, and the level of the
+        /// rendered clip it was worked out from.
+        var gainDb: Double
+        var voiceLUFS: Double
+
+        enum CodingKeys: String, CodingKey {
+            case blocks
+            case leadBlock = "lead_block", guestBlock = "guest_block", gainDb = "gain_db", voiceLUFS = "voice_lufs"
+        }
+    }
+
+    struct Riser: Codable, Sendable {
+        /// Output seconds where the riser starts and ends (it ends on the final chorus's downbeat).
+        var start: Double
+        var end: Double
+        var gain: Double
+    }
+
     struct Details: Codable, Sendable {
         var turns: [Turn]
         var teaserBars: Int
@@ -160,11 +220,28 @@ nonisolated struct MashupRenderReport: Codable, Sendable {
         var endSource: [Double]
         /// The lead's chorus voice level every front voice is matched to, LUFS (rule 7).
         var targetVoiceLUFS: Double
+        var peak: Peak?
+        var layers: [Layer]
+        var riser: Riser?
+        /// How evenly the lead's own kick lands on the four beats of its first chorus (1 = four on the floor), and
+        /// whether a programmed kick carries its choruses instead (under 0.45). nil when it could not be measured.
+        var fourFloor: Double?
+        var programmedKick: Bool
+        /// Output bars the programmed kick plays.
+        var kickBars: Int
+        /// Where the kick detector reads a kick that is exactly on the grid, where it reads the lead's drums against
+        /// that, and how sure it is. The programmed kick moves onto the lead's drums when sure (1.5) and within 40 ms.
+        var zeroMs: Int
+        var leadRelMs: Int
+        var leadPhaseConfidence: Double
+        /// Switch pairs: the gain that level-matches the guest's record to the lead's choruses, dB.
+        var bandGainDb: Double?
 
         enum CodingKeys: String, CodingKey {
-            case turns, ending
+            case turns, ending, peak, layers, riser
             case teaserBars = "teaser_bars", voiceFades = "voice_fades", lastWord = "last_word", endSource = "end_src"
-            case targetVoiceLUFS = "target_voice_lufs"
+            case targetVoiceLUFS = "target_voice_lufs", fourFloor = "four_floor", programmedKick = "programmed_kick", kickBars = "kick_bars"
+            case zeroMs = "zero_ms", leadRelMs = "lead_rel_ms", leadPhaseConfidence = "lead_phase_conf", bandGainDb = "band_gain_db"
         }
     }
 
@@ -215,6 +292,10 @@ nonisolated struct MashupRender: Sendable {
     var hasGuestVoice: Bool
     /// The lead's drums as mixed, before the master (mono).
     var leadDrums: [Float]
+    /// The guest's drums as mixed, before the master (mono). Empty unless whole records trade places.
+    var guestDrums: [Float]
+    /// The programmed kick as mixed, before the master's soft clip (mono). Empty unless the lead needs one.
+    var programmedKick: [Float]
     var report: MashupRenderReport
     /// Every gain lane the renderer applied, in order.
     var automation: [MashupAutomationEntry]
@@ -246,6 +327,19 @@ nonisolated enum MashupRenderer {
         var overlappedJoin = true
         /// Rule 28: a singer with no line end in reach fades out with the band instead of being cut after two bars.
         var voiceNeverCut = true
+        /// Rule 9: where the programmed kick plays, a record's own kick is filtered out from under it.
+        var oneKick = true
+        /// Rule 9: where two drum parts are heard together (a switch's crossing), the guest's record is moved onto
+        /// the running drums.
+        var alignDrums = true
+        /// Rule 21: after the peak's beat drop the final chorus comes back over 5 ms before its downbeat. `false` is
+        /// the prototype's own behaviour, a gain that jumps from 0 to 1 between two samples.
+        var rampedSlam = true
+
+        /// The law of the 4-bar band crossfade when whole records trade places. `.sineSquared` is the prototype's
+        /// (the two gains always sum to one); `.equalPower` keeps the summed power of unrelated material constant.
+        /// The owner decides by ear; the tests measure both.
+        var bandCrossfade: MashupRamp = .sineSquared
 
         init() {}
     }
@@ -264,6 +358,28 @@ nonisolated enum MashupRenderer {
     static let defaultFadeSeconds = 0.012
     static let seamSeconds = MashupPlanner.seamSeconds
     static let joinSeconds = MashupPlanner.joinSeconds
+    /// When whole records trade places, the two bands cross over four bars centred on the turn's edge.
+    static let bandCrossBars = 2.0
+    /// A lead whose kick is this uneven across the four beats of its first chorus gets a programmed kick under its
+    /// choruses (fullsong.four_floor under 0.45), at this level on the beat bus.
+    static let fourFloorLimit = 0.45
+    static let kickGain = 0.8
+    /// Rule 9, one kick: under the programmed kick a record's own drums keep only what is above this corner.
+    static let ownKickCornerHz = 180.0
+    /// Rule 9, alignment: the guest's record moves at most this far onto the running drums, and the programmed kick
+    /// follows the lead's own drum phase only when the detector is this sure (peak over median score).
+    static let maxLagMs = 40
+    static let gridPhaseConfidence = 1.5
+    /// Rule 21, the peak moment: the beat drops out over 40 ms, the music thins to what is above 400 Hz at 0.3, the
+    /// called line sits 2 dB under the chorus voice it answers, and the final chorus comes back over 5 ms.
+    static let peakDropSeconds = 0.04
+    static let peakThinCornerHz = 400.0
+    static let peakThinGain = 0.3
+    static let peakCallDb = -2.0
+    static let peakReturnSeconds = 0.005
+    /// The riser into the final chorus: the engine's 0.25, halved for a clean arrangement, with a 20 ms closing fade.
+    static let riserGain = 0.125
+    static let riserFadeOutSeconds = 0.02
 
     /// Per-section stem levels (fullsong.TREAT): vocals, drums, bass, other. "drive" keeps the band up under a
     /// guest turn so a verse slot never sags (rule 10).
@@ -395,18 +511,21 @@ nonisolated enum MashupRenderer {
         var voiceA: [Float]
         var voiceB: [Float]
         var drumsA: [Float]
+        /// The guest's drums: only kept when whole records trade places (empty otherwise).
+        var drumsB: [Float]
         var hasGuestVoice = false
         var automation: [MashupAutomationEntry] = []
         var placements: [MashupClipPlacement] = []
 
-        enum Tap { case voiceA, voiceB, drumsA }
+        enum Tap { case voiceA, voiceB, drumsA, drumsB }
 
-        init(frames: Int) {
+        init(frames: Int, guestDrums: Bool) {
             self.frames = frames
             bus = MashupBus.allCases.map { _ in [[Float](repeating: 0, count: frames), [Float](repeating: 0, count: frames)] }
             voiceA = [Float](repeating: 0, count: frames)
             voiceB = [Float](repeating: 0, count: frames)
             drumsA = [Float](repeating: 0, count: frames)
+            drumsB = guestDrums ? [Float](repeating: 0, count: frames) : []
         }
 
         func time(_ sample: Int) -> Double { Double(sample) / sampleRate }
@@ -462,7 +581,46 @@ nonisolated enum MashupRenderer {
             case .voiceA: sum(into: &voiceA)
             case .voiceB: sum(into: &voiceB); hasGuestVoice = true
             case .drumsA: sum(into: &drumsA)
+            case .drumsB: if !drumsB.isEmpty { sum(into: &drumsB) }
             }
+        }
+
+        /// Crossfades a clip toward its own high-passed copy along a lane (0 = the clip as it is, 1 = only what is
+        /// above `corner`) and records the lane: how a record's kick makes way for the programmed one (rule 9).
+        func thin(_ clip: inout [[Float]], above corner: Double, by lane: MashupGainLane, startingAt start: Int, target: String) {
+            automation.append(MashupAutomationEntry(target: target, lane: lane))
+            let n = clip.map(\.count).min() ?? 0
+            let m = lane.fill(from: start, count: n, sampleRate: sampleRate)
+            for c in clip.indices {
+                let top = MashupDSP.highPassed(clip[c], corner)
+                clip[c].withUnsafeMutableBufferPointer { p in for i in 0..<n { p[i] = p[i] * (1 - m[i]) + top[i] * m[i] } }
+            }
+        }
+
+        /// The peak's beat drop over output samples `a ..< b` (rule 21): every bus and tap follows `lane`, except
+        /// that the music does not go silent but thins to its top end (what is above `corner`, at `thinGain`).
+        func drop(from a: Int, to b: Int, lane: MashupGainLane, corner: Double, thinGain: Float) {
+            let lo = max(a, 0), hi = min(b, frames)
+            guard hi > lo else { return }
+            let g = lane.fill(from: lo, count: hi - lo, sampleRate: sampleRate)
+            func thinned(_ x: inout [Float]) {
+                let top = MashupDSP.highPassed(x, corner, range: lo..<hi)
+                x.withUnsafeMutableBufferPointer { p in for i in 0..<(hi - lo) { p[lo + i] = p[lo + i] * g[i] + top[i] * thinGain * (1 - g[i]) } }
+            }
+            func silenced(_ x: inout [Float]) {
+                x.withUnsafeMutableBufferPointer { p in for i in 0..<(hi - lo) { p[lo + i] *= g[i] } }
+            }
+            for b in MashupBus.allCases {
+                automation.append(MashupAutomationEntry(target: "bus \(b.name): the beat drops out for the peak", lane: lane))
+                for c in 0..<2 {
+                    if b == .inst { thinned(&bus[b.rawValue][c]) } else { silenced(&bus[b.rawValue][c]) }
+                }
+            }
+            automation.append(MashupAutomationEntry(target: "taps: the beat drops out for the peak", lane: lane))
+            silenced(&voiceA)
+            silenced(&voiceB)
+            thinned(&drumsA)
+            if !drumsB.isEmpty { thinned(&drumsB) }
         }
 
         /// Applies one lane to a whole bus from `start` on (a closing fade) and records it.
@@ -477,6 +635,7 @@ nonisolated enum MashupRenderer {
             if taps {
                 automation.append(MashupAutomationEntry(target: "voice taps: \(target)", lane: l))
                 for i in first..<frames { voiceA[i] *= g[i - first]; voiceB[i] *= g[i - first]; drumsA[i] *= g[i - first] }
+                if !drumsB.isEmpty { for i in first..<frames { drumsB[i] *= g[i - first] } }
             }
         }
     }
@@ -507,12 +666,36 @@ nonisolated enum MashupRenderer {
     }
 
     /// A lane of per-bar levels for a clip starting at output sample `start` (fullsong.env): each change sits on its
-    /// bar line, smoothed by a 30 ms Hann window. nil when the level never changes from 1.
-    static func barLane(_ name: String, levels: [Double], clipStart start: Int, bar: Double) -> MashupGainLane? {
-        guard let first = levels.first, levels.contains(where: { $0 != 1 }) else { return nil }
+    /// bar line, smoothed by a 30 ms Hann window. nil when the level never changes from 1, unless `always`.
+    static func barLane(_ name: String, levels: [Double], clipStart start: Int, bar: Double, always: Bool = false) -> MashupGainLane? {
+        guard let first = levels.first, always || levels.contains(where: { $0 != 1 }) else { return nil }
         var keys = [MashupGainKey(Double(start) / sampleRate, first)]
         for j in 1..<levels.count where levels[j] != levels[j - 1] {
             keys.append(MashupGainKey(Double(start + barBreakpoint(j, bar: bar)) / sampleRate, levels[j]))
+        }
+        return MashupGainLane.stepped(name, keys)
+    }
+
+    /// The lane that follows `kickBars` (one flag per output bar of the lead's body, which starts at `bodySeconds`)
+    /// along a clip placed at `clipSeconds` (output sample `start`) and `frames` samples long: 1 where the
+    /// programmed kick plays, 0 elsewhere, each change on its bar line and Hann-smoothed (the engine's
+    /// `kick_bars[b_idx]`, smoothed). Before the body the first bar's flag holds; after it, the last one's.
+    static func kickLane(_ name: String, kickBars: [Bool], bodySeconds T0: Double, clipSeconds: Double, clipStart start: Int, frames: Int,
+                         bar: Double) -> MashupGainLane {
+        guard !kickBars.isEmpty, frames > 0 else { return MashupGainLane.stepped(name, [MashupGainKey(Double(start) / sampleRate, 0)]) }
+        func barIndex(_ i: Int) -> Int {  // numpy: clip(int((t − T0) / bar), 0, len − 1), int() truncating toward zero
+            min(max(Int((clipSeconds + Double(i) / sampleRate - T0) / bar), 0), kickBars.count - 1)
+        }
+        var keys = [MashupGainKey(Double(start) / sampleRate, kickBars[barIndex(0)] ? 1 : 0)]
+        let first = barIndex(0), last = barIndex(frames - 1)
+        if last > first {
+            for j in (first + 1)...last where kickBars[j] != kickBars[j - 1] {
+                // The first sample of the clip that falls in bar j.
+                var i = min(max(Int(((T0 + Double(j) * bar - clipSeconds) * sampleRate).rounded(.up)), 0), frames - 1)
+                while i < frames - 1 && barIndex(i) < j { i += 1 }
+                while i > 0 && barIndex(i - 1) >= j { i -= 1 }
+                keys.append(MashupGainKey(Double(start + i) / sampleRate, kickBars[j] ? 1 : 0))
+            }
         }
         return MashupGainLane.stepped(name, keys)
     }
@@ -536,6 +719,10 @@ nonisolated enum MashupRenderer {
         for t in plan.turns where t.guestBlocks.isEmpty || t.guestBlocks.contains(where: { $0 < 0 || $0 >= guest.body.count }) || t.leadBlock >= n {
             throw MashupRenderError.planMismatch("turn at lead block \(t.leadBlock) names guest blocks \(t.guestBlocks)")
         }
+        for l in plan.backgroundLayers where l.blocks < 1 || l.guestBlock < 0 || l.guestBlock >= guest.body.count || l.leadBlock < 0 || l.leadBlock >= n {
+            throw MashupRenderError.planMismatch("background layer at lead block \(l.leadBlock) names guest block \(l.guestBlock)")
+        }
+        let switching = job.style == .switchRecords
         let intro = introBars
         let T0 = Double(intro) * bar
         let rateLead = ls.barSeconds * Double(lead.per) / bar, rateGuest = gs.barSeconds * Double(guest.per) / bar
@@ -545,7 +732,7 @@ nonisolated enum MashupRenderer {
         func sample(bar position: Double) -> Int { Int((position * bar * SR).rounded(.toNearestOrEven)) }  // engine.Mix.add's index
 
         // The mix is as long as the engine makes it: the whole body, before the ending rule, plus 28 bars.
-        let mix = Mix(frames: Int((Double(intro + 4 * lead.body.count + 28) * bar * SR).rounded(.toNearestOrEven)))
+        let mix = Mix(frames: Int((Double(intro + 4 * lead.body.count + 28) * bar * SR).rounded(.toNearestOrEven)), guestDrums: switching)
         let srcLead0 = ls.t(lead.barOf(0))
         let bodyStart = sample(bar: Double(intro))
         let P = plan.teaserBars
@@ -556,7 +743,7 @@ nonisolated enum MashupRenderer {
 
         // ── Every stretch the render needs, known from the plan alone, done up front (several at once). ──
         enum Piece: Hashable {
-            case body(MashupStem), turn(Int, MashupStem), intro(MashupStem), teaser, tail(MashupStem)
+            case body(MashupStem), turn(Int, MashupStem), intro(MashupStem), teaser, tail(MashupStem), layer(Int), call
         }
         var jobs: [(Piece, () throws -> [[Float]])] = []
         let settings = options.stretch
@@ -565,11 +752,26 @@ nonisolated enum MashupRenderer {
                 try clip(ls, input.leadStems, stem, bar: lead.barOf(0), bars: 4 * n * lead.per, seconds: 4 * Double(n) * bar, semitones: leadSemis, settings: settings)
             }))
         }
+        // A turn is the guest's voice over the lead's band (layer) or the guest's whole record (switch).
+        let turnStems: [MashupStem] = switching ? MashupStem.allCases : [.vocals]
         for (index, t) in plan.turns.enumerated() {
             let bars = t.leadInBars + 4 * t.guestBlocks.count + 3
             let source = guest.barOf(t.guestBlocks[0]) - t.leadInBars * guest.per
-            jobs.append((.turn(index, .vocals), {
-                try clip(gs, input.guestStems, .vocals, bar: source, bars: bars * guest.per, seconds: Double(bars) * bar, semitones: guestSemis, settings: settings)
+            for stem in turnStems {
+                jobs.append((.turn(index, stem), {
+                    try clip(gs, input.guestStems, stem, bar: source, bars: bars * guest.per, seconds: Double(bars) * bar, semitones: guestSemis, settings: settings)
+                }))
+            }
+        }
+        for (index, l) in plan.backgroundLayers.enumerated() {
+            jobs.append((.layer(index), {
+                try clip(gs, input.guestStems, .vocals, bar: guest.barOf(l.guestBlock), bars: 4 * l.blocks * guest.per, seconds: 4 * Double(l.blocks) * bar,
+                         semitones: guestSemis, settings: settings)
+            }))
+        }
+        if let peak = plan.peak, peak.callSource.count == 2 {
+            jobs.append((.call, {
+                try span(input.guestStems, .vocals, from: peak.callSource[0] - 0.05, to: peak.callSource[1] + 0.1, rate: rateGuest, semitones: guestSemis, settings: settings)
             }))
         }
         for stem in [MashupStem.drums, .bass, .other] {
@@ -674,6 +876,26 @@ nonisolated enum MashupRenderer {
             turns.append(Turn(plan: t, start: start, S: S, E: E, tIn: tIn, tOut: tOut, gain: g.gain, lufs: g.lufs))
         }
 
+        // ── The lead's drums: does its chorus carry a kick on every beat, and where do its hits sit on the grid? ──
+        let firstChorus = lead.labels.firstIndex(where: \.isChorus) ?? 0
+        let fourFloor = MashupDSP.fourFloor(drums: input.leadStems.drums, song: ls, bar: lead.barOf(firstChorus))
+        let programmedKick = fourFloor < fourFloorLimit  // NaN (nothing to measure) never asks for a kick
+        // The detector reads every kick late by a fixed amount; the programmed kick, exactly on the grid, is the zero.
+        let zero = MashupDSP.gridPhase(drums: MashupDSP.kickBus(bars: 16, bar: bar), bar: bar).ms
+        let leadPhase = MashupDSP.gridPhase(drums: MashupDSP.mono(pieces[.body(.drums)]!), bar: bar)
+        let leadRel = leadPhase.confidence >= gridPhaseConfidence && abs(leadPhase.ms - zero) <= maxLagMs ? leadPhase.ms - zero : 0
+        // Switch: the guest's record is level-matched to the lead's over their choruses (mashup.scale, from the
+        // analysis' per-bar stem levels).
+        func chorusLevel(_ x: MashupSongShape) -> Double {
+            var rows: [Double] = []
+            for (k, label) in x.labels.enumerated() where label.isChorus {
+                for i in x.barOf(k)..<(x.barOf(k) + 4 * x.per) where i < x.song.bars.count { rows.append(x.song.bars[i].rms.sumOfSquares) }
+            }
+            return rows.isEmpty ? 0 : (rows.reduce(0, +) / Double(rows.count)).squareRoot()
+        }
+        let guestChorusLevel = chorusLevel(guest)
+        let bandGain = guestChorusLevel > 0 ? chorusLevel(lead) / guestChorusLevel : 1
+
         // ── The lead body: the record itself, in order, one continuous stretch per stem (mashup.render). ──
         // The lead's voice steps back for each turn: under the guest where chorus meets chorus (rule 18), out
         // cleanly at the line end everywhere else.
@@ -693,6 +915,17 @@ nonisolated enum MashupRenderer {
             }
         }
         let leadVoiceLane = MashupGainLane.ramped("front voice hands over to the guest and back", .sineSquared, leadVoiceKeys)
+        // When whole records trade places the lead's band makes way for the guest's over four bars centred on each
+        // edge of the turn, and comes back the same way (rule 19).
+        let cross = bandCrossBars * bar
+        var leadBandKeys = [MashupGainKey(0, 1)]
+        for tr in turns {
+            leadBandKeys += [MashupGainKey(tr.S - cross, 1), MashupGainKey(tr.S + cross, 0), MashupGainKey(tr.E - cross, 0), MashupGainKey(tr.E + cross, 1)]
+        }
+        let leadBandLane = MashupGainLane.ramped("band makes way for the guest's record and returns", options.bandCrossfade, leadBandKeys)
+        // The programmed kick plays under every chorus bar of a lead that needs one; its own kick makes way there.
+        let barLabels = labels.flatMap { [$0, $0, $0, $0] }
+        let kickBars = barLabels.map { programmedKick && $0.isChorus }
         let bodyFrames = Int(4 * Double(n) * bar * SR)  // fullsong.env's length; the clip may be one sample longer
         for stem in MashupStem.allCases {
             var y = pieces.removeValue(forKey: .body(stem))!
@@ -709,13 +942,57 @@ nonisolated enum MashupRenderer {
                 mix.apply(lane, to: &y, startingAt: bodyStart, target: name)
             }
             if stem == .vocals, !turns.isEmpty { mix.apply(leadVoiceLane, to: &y, startingAt: bodyStart, target: name) }
+            if stem != .vocals, switching, !turns.isEmpty { mix.apply(leadBandLane, to: &y, startingAt: bodyStart, target: name) }
+            if stem == .drums, programmedKick, options.oneKick,
+               let lane = barLane("own kick makes way for the programmed one", levels: kickBars.map { $0 ? 1 : 0 }, clipStart: bodyStart, bar: bar, always: true) {
+                mix.thin(&y, above: ownKickCornerHz, by: lane, startingAt: bodyStart, target: name)
+            }
             mix.add(stem.bus, y, at: bodyStart, fadeIn: P > 0 ? teaserFadeSeconds : clipFadeSeconds, fadeOut: clipFadeSeconds,
                     tap: stem == .vocals ? .voiceA : stem == .drums ? .drumsA : nil, name: name)
         }
+        // The programmed kick: one clip per run of chorus bars, on the lead's own drum phase (rule 9).
+        if programmedKick {
+            let late = -Int((Double(-leadRel) / 1000 * SR).rounded(.toNearestOrEven))  // mashup.shift(bus, −lead_rel)
+            var b = 0
+            while b < kickBars.count {
+                guard kickBars[b] else { b += 1; continue }
+                var e = b
+                while e < kickBars.count && kickBars[e] { e += 1 }
+                let z = MashupDSP.kickBus(bars: e - b, bar: bar)
+                mix.add(.beat, [z, z], at: sample(bar: Double(intro + b)) + late, gain: Float(kickGain), name: "programmed kick, body bars \(b)–\(e - 1)")
+                b = e
+            }
+        }
 
-        // ── The second song's turns (layered: its voice over the lead's band). ──
+        // ── The second song's turns: its voice over the lead's band (layer), or its whole record (switch). ──
+        var lags: [(used: Int, measured: Int?)] = []
         for (index, tr) in turns.enumerated() {
             let ti = tr.tIn, to = tr.tOut
+            let at = sample(bar: tr.start / bar)
+            // Rule 9: only where two drum parts are heard together (a switch's crossing) can they flam, so only
+            // there is the guest moved: measured straight against the running drums, and used when within 40 ms.
+            var lag = 0
+            var measured: Int? = nil
+            if switching, let drums = pieces[.turn(index, .drums)] {
+                let a0 = Int((tr.S - cross) * SR), a1 = Int((tr.S + cross) * SR)
+                let g0 = a0 - Int(tr.start * SR)
+                let lo = min(max(g0, 0), drums[0].count), hi = min(max(g0 + (a1 - a0), lo), drums[0].count)
+                let segment = MashupDSP.mono(drums.map { Array($0[lo..<hi]) })
+                // The running drums over the same stretch of the timeline: the lead's as mixed, plus the programmed
+                // kick. (The engine starts its reference at a0 even when the clip begins later than that.)
+                let r0 = a0 + (lo - g0)
+                var reference = [Float](repeating: 0, count: segment.count)
+                let first = max(-r0, 0), last = min(segment.count, mix.frames - r0)
+                if first < last {
+                    mix.bus[MashupBus.beat.rawValue][0].withUnsafeBufferPointer { beat in
+                        for i in first..<last { reference[i] = mix.drumsA[r0 + i] + beat[r0 + i] }
+                    }
+                }
+                let found = MashupDSP.grooveLag(reference: reference, drums: segment)
+                measured = found
+                if options.alignDrums, abs(found) <= maxLagMs { lag = found }
+            }
+            lags.append((lag, measured))
             // A song's first entrance builds out of its earlier lines (rule 6); later ones arrive at once.
             let rise = index == 0 ? 2 * bar : 0.2
             var keys: [MashupGainKey]
@@ -730,11 +1007,76 @@ nonisolated enum MashupRenderer {
             } else {
                 keys += [MashupGainKey(to, 1), MashupGainKey(to + 0.25, 0)]
             }
-            var y = pieces.removeValue(forKey: .turn(index, .vocals))!
-            let at = sample(bar: tr.start / bar)
-            let name = "guest turn \(index + 1) vocals"
-            mix.apply(MashupGainLane.ramped("guest voice comes to the front and leaves", .sineSquared, keys), to: &y, startingAt: at, target: name)
-            mix.add(.vocals, y, at: at, gain: Float(tr.gain), fadeIn: clipFadeSeconds, fadeOut: clipFadeSeconds, tap: .voiceB, name: name)
+            let voiceLane = MashupGainLane.ramped("guest voice comes to the front and leaves", .sineSquared, keys)
+            // Switch: the guest's band rises as the lead's falls, four bars centred on each edge of the turn.
+            let bandLane = MashupGainLane.ramped("guest's band comes in and leaves", options.bandCrossfade, [
+                MashupGainKey(tr.S - cross, 0), MashupGainKey(tr.S + cross, 1), MashupGainKey(tr.E - cross, 1), MashupGainKey(tr.E + cross, 0)])
+            for stem in turnStems {
+                var y = pieces.removeValue(forKey: .turn(index, stem))!
+                if lag != 0 { y = y.map { MashupDSP.shifted($0, ms: lag) } }
+                let name = "guest turn \(index + 1) \(stem.rawValue)"
+                if stem == .vocals {
+                    mix.apply(voiceLane, to: &y, startingAt: at, target: name)
+                    mix.add(.vocals, y, at: at, gain: Float(tr.gain), fadeIn: clipFadeSeconds, fadeOut: clipFadeSeconds, tap: .voiceB, name: name)
+                } else {
+                    mix.apply(bandLane, to: &y, startingAt: at, target: name)
+                    if stem == .drums, programmedKick, options.oneKick {  // one kick: its own goes only where the programmed one plays
+                        let lane = kickLane("own kick makes way for the programmed one", kickBars: kickBars, bodySeconds: T0, clipSeconds: tr.start,
+                                            clipStart: at, frames: y.map(\.count).min() ?? 0, bar: bar)
+                        mix.thin(&y, above: ownKickCornerHz, by: lane, startingAt: at, target: name)
+                    }
+                    mix.add(stem.bus, y, at: at, gain: Float(bandGain), fadeIn: clipFadeSeconds, fadeOut: clipFadeSeconds,
+                            tap: stem == .drums ? .drumsB : nil, name: name)
+                }
+            }
+        }
+
+        // ── The other song underneath the lead's last chorus: its voice 8 dB under the front one, swelling in over
+        //    two bars and out over one (rules 4 and 18). ──
+        var layers: [MashupRenderReport.Layer] = []
+        for (index, l) in plan.backgroundLayers.enumerated() {
+            guard var y = pieces.removeValue(forKey: .layer(index)) else { continue }
+            let at = sample(bar: Double(intro + 4 * l.leadBlock))
+            let frames = y.map(\.count).min() ?? 0
+            let up = Int(2 * bar * SR), down = Int(bar * SR)
+            guard frames > up + down else { continue }
+            let name = "background layer \(index + 1) vocals"
+            let edge = MashupGainLane(name: "background voice swells in and out", ramp: .sineSquared, keys: [
+                MashupGainKey(mix.time(at), 0), MashupGainKey(mix.time(at + up - 1), 1),
+                MashupGainKey(mix.time(at + frames - down), 1), MashupGainKey(mix.time(at + frames - 1), 0)])
+            mix.apply(edge, to: &y, startingAt: at, target: name)
+            let g = voiceGain(MashupDSP.mono(y))  // measured on the clip as it will be heard
+            mix.add(.vocals, y, at: at, gain: Float(g.gain * BG), fadeIn: clipFadeSeconds, fadeOut: clipFadeSeconds, tap: .voiceB, name: name)
+            layers.append(.init(leadBlock: l.leadBlock, guestBlock: l.guestBlock, blocks: l.blocks, gainDb: 20 * log10(g.gain * BG), voiceLUFS: g.lufs))
+        }
+
+        // ── Peak moment (rule 21): the beat drops out, the guest's anchor line is called out twice over the drop,
+        //    and the lead's final chorus comes back in on its downbeat. ──
+        var peakReport: MashupRenderReport.Peak? = nil
+        if let peak = plan.peak, let call = pieces.removeValue(forKey: .call), (call.map(\.count).min() ?? 0) > 0 {
+            let Lc = Double(call[0].count) / SR
+            // The drop is sized to the call as rendered (the planner estimated it from the source span).
+            let D = Int(max(1, min(4, ((2 * Lc + 0.2) / bar).rounded(.up))))
+            let Sf = peak.final
+            let w0 = Sf - Double(D) * bar
+            let i0 = Int(w0 * SR), i1 = Int(Sf * SR)
+            let fall = Int(peakDropSeconds * SR)
+            // Out over 40 ms (cos²). Back over the 5 ms before the downbeat, so the downbeat itself is whole: the
+            // engine brings every bus back between two samples, which is a step in the gain.
+            let back = options.rampedSlam ? Int(peakReturnSeconds * SR) : 1
+            let lane = MashupGainLane(name: "beat drop before the final chorus", ramp: .sineSquared, keys: [
+                MashupGainKey(mix.time(i0), 1), MashupGainKey(mix.time(i0 + fall - 1), 0),
+                MashupGainKey(mix.time(i1 - back), 0), MashupGainKey(mix.time(i1), 1)])
+            mix.drop(from: i0, to: i1, lane: lane, corner: peakThinCornerHz, thinGain: Float(peakThinGain))
+            // In front, a touch under the chorus voice that answers it.
+            let g = voiceGain(MashupDSP.mono(call))
+            let callGain = g.gain * pow(10, peakCallDb / 20)
+            let starts = [max(w0 + 0.05, Sf - 2 * Lc - 0.15), Sf - Lc - 0.05]
+            for (k, c0) in starts.enumerated() {
+                mix.add(.vocals, call, at: sample(bar: c0 / bar), gain: Float(callGain), fadeIn: 0.02, fadeOut: 0.05, tap: .voiceB, name: "peak call \(k + 1) vocals")
+            }
+            peakReport = .init(t: w0, bars: D, final: Sf, callSource: peak.callSource, callSeconds: Lc, callTimes: starts, callGainDb: 20 * log10(callGain),
+                               plannedBars: peak.bars)
         }
 
         // ── Intro: an 8-bar instrumental window of the lead, played twice; its last ten bars are heard. Drums
@@ -779,6 +1121,14 @@ nonisolated enum MashupRenderer {
         // Rule 15: sung teaser lines before the first sung block stay, as the end of the intro.
         if P > 0, let y = pieces.removeValue(forKey: .teaser) {
             mix.add(.vocals, y, at: sample(bar: Double(intro - P)), fadeIn: clipFadeSeconds, fadeOut: teaserFadeSeconds, tap: .voiceA, name: "teaser vocals")
+        }
+        // The riser runs up to the final chorus's downbeat. It is placed after the peak's drop, so it plays through it.
+        var riserReport: MashupRenderReport.Riser? = nil
+        if let riser = input.riser, (riser.map(\.count).min() ?? 0) > 0, let finalSection = plan.sections.first(where: { $0.label == .final }) {
+            let x = MashupDSP.stereo(riser)
+            let at = sample(bar: max(Double(finalSection.start) - Double(x[0].count) / SR / bar, 0))
+            mix.add(.fx, x, at: at, gain: Float(riserGain), fadeIn: defaultFadeSeconds, fadeOut: riserFadeOutSeconds, name: "riser into the final chorus")
+            riserReport = .init(start: mix.time(at), end: mix.time(at + x[0].count), gain: riserGain)
         }
 
         // ── Ending (rules 12, 16, 25, 27, 28, 34). ──
@@ -868,19 +1218,24 @@ nonisolated enum MashupRenderer {
             semis: job.guestSemis, leadSemis: job.leadSemis, rates: [rateLead, rateGuest], firstVocalBar: intro,
             sections: plan.sections.map { .init(label: $0.label.rawValue, start: $0.start, bars: $0.bars, singer: $0.singer, layer: $0.layer) },
             report: .init(
-                turns: turns.map { tr in
+                turns: turns.enumerated().map { index, tr in
                     .init(block: tr.plan.leadBlock, blocks: tr.plan.guestBlocks, handoffIn: tr.tIn, handoffOut: tr.tOut,
-                          why: [tr.plan.whyIn, tr.plan.whyOut], lagMs: 0, measuredLagMs: nil, gainDb: 20 * log10(tr.gain), voiceLUFS: tr.lufs,
+                          why: [tr.plan.whyIn, tr.plan.whyOut], lagMs: lags[index].used, measuredLagMs: lags[index].measured,
+                          gainDb: 20 * log10(tr.gain), voiceLUFS: tr.lufs,
                           plannedHandoffIn: tr.plan.handoffIn, plannedHandoffOut: tr.plan.handoffOut, plannedGainDb: tr.plan.gainDb)
                 },
                 teaserBars: P, ending: ending.mode.rawValue, voiceFades: voiceFades, lastWord: lastWord,
-                endSource: [sourceEnd, recordEnd], targetVoiceLUFS: target),
+                endSource: [sourceEnd, recordEnd], targetVoiceLUFS: target, peak: peakReport, layers: layers, riser: riserReport,
+                fourFloor: fourFloor.isNaN ? nil : fourFloor, programmedKick: programmedKick, kickBars: kickBars.filter { $0 }.count,
+                zeroMs: zero, leadRelMs: leadRel, leadPhaseConfidence: leadPhase.confidence, bandGainDb: switching ? 20 * log10(bandGain) : nil),
             lufs: mastered.integratedLUFS, duration: Double(frames) / SR,
             master: .init(driveDb: mastered.driveDb, sustainedReductionDb: mastered.sustainedReductionDb, mixPeak: mastered.mixPeak,
                           headroomGainDb: 20 * log10(max(mastered.headroomGain, 1e-12)), truePeakDb: mastered.truePeakDb),
             introWindowBar: introBar, seamSeconds: mix.time(seamOutput), joinSeconds: joinTime)
         return MashupRender(channels: out, sampleRate: SR, leadVoice: Array(mix.voiceA.prefix(frames)), guestVoice: Array(mix.voiceB.prefix(frames)),
-                            hasGuestVoice: mix.hasGuestVoice, leadDrums: Array(mix.drumsA.prefix(frames)), report: report,
+                            hasGuestVoice: mix.hasGuestVoice, leadDrums: Array(mix.drumsA.prefix(frames)),
+                            guestDrums: Array(mix.drumsB.prefix(frames)),
+                            programmedKick: programmedKick ? Array(mix.bus[MashupBus.beat.rawValue][0].prefix(frames)) : [], report: report,
                             automation: mix.automation, placements: mix.placements)
     }
 }

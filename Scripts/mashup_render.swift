@@ -20,7 +20,8 @@
 //   --lead-note PAIR=SONG     an ear note naming the lead for a pair (the planner never guesses one)
 //   --no-formant-correction   stretch without Signalsmith's formant correction
 //   --window STEM=BLOCK/HOP   a stretcher window in ms, e.g. --window drums=60/15 (repeatable)
-//   --riser FILE              the riser sound effect (default Mixr/Resources/SFX/riser.wav under the current folder)
+//   --riser FILE              the riser sound effect (default Mixr/Resources/SFX/riser.wav under the current folder);
+//                             --riser none renders without one
 //   --float                   write 32-bit float WAV
 //   --measure-lead            measure how far the stretched voices run ahead of the nominal timeline (no render)
 import Foundation
@@ -99,7 +100,13 @@ struct MashupRenderCLI {
                 .map { String($0.dropLast(".pair.json".count)) }.sorted()
         }
         if let outDir { try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true) }
-        _ = riserPath
+        // The riser into the final chorus is the app's own sound effect (generated, not a recording).
+        var riser: [[Float]]? = nil
+        if !measureLead, riserPath != "none" {
+            guard let audio = try? MashupWAV.read(URL(fileURLWithPath: riserPath)) else { fail("cannot read the riser at \(riserPath) (run from the repository root, or pass --riser FILE or --riser none)") }
+            guard audio.sampleRate == 44_100 else { fail("\(riserPath) is \(audio.sampleRate) Hz; the renderer needs 44.1 kHz") }
+            riser = audio.channels
+        }
 
         var leads: [Double] = []
         var failed = 0
@@ -121,7 +128,8 @@ struct MashupRenderCLI {
             }
 
             clock = Date()
-            var render = try MashupRenderer.render(MashupRenderInput(plan: plan, lead: lead, guest: guest, leadStems: leadStems, guestStems: guestStems), options: options)
+            var render = try MashupRenderer.render(MashupRenderInput(plan: plan, lead: lead, guest: guest, leadStems: leadStems, guestStems: guestStems, riser: riser),
+                                                   options: options)
             let renderSeconds = Date().timeIntervalSince(clock)
             render.report.name = name
             let base = outDir!.appendingPathComponent(name).path
@@ -140,9 +148,22 @@ struct MashupRenderCLI {
             print(String(format: "  rendered %.1f s in %.1f s (%.0f× real time): %.2f LUFS, true peak %.2f dBTP, drive %.1f dB, limiter %.2f dB sustained",
                          r.duration, renderSeconds, r.duration / renderSeconds, r.lufs, r.master.truePeakDb, r.master.driveDb, r.master.sustainedReductionDb))
             for t in r.report.turns {
-                print(String(format: "  turn @%d %@: in %.2f s (%@), out %.2f s (%@), gain %+.1f dB (planner %+.1f), lag %d ms",
-                             t.block, "\(t.blocks)", t.handoffIn, t.why[0], t.handoffOut, t.why[1], t.gainDb, t.plannedGainDb, t.lagMs))
+                print(String(format: "  turn @%d %@: in %.2f s (%@), out %.2f s (%@), gain %+.1f dB (planner %+.1f), moved %d ms onto the running drums%@",
+                             t.block, "\(t.blocks)", t.handoffIn, t.why[0], t.handoffOut, t.why[1], t.gainDb, t.plannedGainDb, t.lagMs,
+                             t.measuredLagMs.map { " (measured \($0) ms)" } ?? ""))
             }
+            let d = r.report
+            print(String(format: "  drums: four-on-the-floor measure %@, programmed kick %@ over %d bars; grid zero %d ms, lead %+d ms (confidence %.2f)%@",
+                         d.fourFloor.map { String(format: "%.2f", $0) } ?? "n/a", d.programmedKick ? "on" : "off", d.kickBars, d.zeroMs, d.leadRelMs, d.leadPhaseConfidence,
+                         d.bandGainDb.map { String(format: "; guest record %+.1f dB", $0) } ?? ""))
+            for l in d.layers {
+                print(String(format: "  background layer @%d: guest block %d for %d blocks at %+.1f dB", l.leadBlock, l.guestBlock, l.blocks, l.gainDb))
+            }
+            if let p = d.peak {
+                print(String(format: "  peak: beat drops at %.2f s for %d bars (planner %d), final chorus at %.2f s; call %.2f s long at %@ s, %+.1f dB",
+                             p.t, p.bars, p.plannedBars, p.final, p.callSeconds, p.callTimes.map { String(format: "%.2f", $0) }.joined(separator: " and "), p.callGainDb))
+            }
+            if let s = d.riser { print(String(format: "  riser %.2f–%.2f s at gain %.3f", s.start, s.end, s.gain)) }
             print(String(format: "  ending %@, voice fades %@, last word %.2f s; %d gain lanes, %d clips", r.report.ending, "\(r.report.voiceFades)",
                          r.report.lastWord, render.automation.count, render.placements.count))
             let steps = render.automation.map { $0.lane.largestStep(sampleRate: render.sampleRate) }.max() ?? 0
