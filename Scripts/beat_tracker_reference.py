@@ -62,6 +62,9 @@ def main():
             spect, entry = run(a2f, post, ml, sig, sr, f"clip-{rate}")
             entry["sha256"] = hashlib.sha256(sf.read(str(path), dtype="int16")[0].astype("<i2").tobytes()).hexdigest()
             ref["clips"][str(rate)] = entry
+            if rate != 22050:   # soxr's output for the resampler test: the first 12 s at 22050 Hz
+                import soxr
+                soxr.resample(sig.mean(1), in_rate=rate, out_rate=22050)[: 12 * 22050].astype("<f4").tofile(out / f"resample{rate}.f32")
             if rate == 22050:
                 spect.numpy().astype("<f4").tofile(out / "mel22050.f32")
                 ref["melFrames"] = int(spect.shape[0])

@@ -40,19 +40,26 @@ enum BeatTrackerDSP {
 
     private static func gcd(_ a: Int, _ b: Int) -> Int { b == 0 ? a : gcd(b, a % b) }
 
-    /// Band-limited resampling with a Kaiser-windowed sinc (cutoff 95 % of the lower Nyquist, 32 zero
-    /// crossings each side, beta 9). Out-of-range input counts as silence.
+    /// Band-limited resampling after soxr's HQ design: a Kaiser-windowed sinc low-pass with 126.4 dB stop-band
+    /// attenuation (beta 12.97), pass band to 0.9136 and stop band from 1.0 of f = min(input rate, 22050) / 2,
+    /// so the -6 dB cutoff is 0.9568 f. The length follows the Kaiser formula for a prototype designed at
+    /// input rate x up (383 taps for 44.1 -> 22.05 kHz, about 416 per output sample for 48 kHz), linear phase
+    /// with the delay removed, unity pass-band gain, silence beyond the ends.
     static func resample(_ x: [Float], from inRate: Double, to outRate: Double = targetRate) -> [Float] {
         if x.isEmpty || inRate == outRate { return x }
         let ratio = outRate / inRate
-        let scale = min(1.0, ratio) * 0.95
-        let halfWidth = 32.0 / scale
-        let taps = Int(halfWidth.rounded(.up))
-        let length = 2 * taps
         let g = gcd(Int(inRate.rounded()), Int(outRate.rounded()))
-        let exactPhases = Int(outRate.rounded()) / g
-        let phases = exactPhases <= 1024 ? exactPhases : 1024
-        let beta = 9.0, norm = besselI0(beta)
+        let up = Int(outRate.rounded()) / g
+        let phases = up <= 1024 ? up : 1024
+        let attenuation = 126.4, beta = 0.1102 * (attenuation - 8.7)
+        let f = min(inRate, targetRate) / 2
+        let cutoff = 0.9568 * f / inRate                       // cycles per input sample
+        let width = 0.0864 * f
+        let designTaps = Int(((attenuation - 7.95) / (2.285 * 2 * Double.pi * width / (inRate * Double(up))) + 1).rounded(.up)) | 1
+        let halfWidth = Double(designTaps - 1) / 2 / Double(up)   // in input samples
+        let taps = Int(halfWidth.rounded(.up)) + 1
+        let length = 2 * taps
+        let norm = besselI0(beta)
         var table = [Float](repeating: 0, count: phases * length)
         for p in 0..<phases {
             let frac = Double(p) / Double(phases)
@@ -62,10 +69,9 @@ enum BeatTrackerDSP {
                 let tau = frac + Double(taps - 1 - k)
                 let u = tau / halfWidth
                 if abs(u) >= 1 { continue }
-                let arg = Double.pi * scale * tau
+                let arg = 2 * Double.pi * cutoff * tau
                 let sinc = abs(arg) < 1e-12 ? 1.0 : sin(arg) / arg
-                let window = besselI0(beta * (1 - u * u).squareRoot()) / norm
-                row[k] = scale * sinc * window
+                row[k] = 2 * cutoff * sinc * besselI0(beta * (1 - u * u).squareRoot()) / norm
                 total += row[k]
             }
             for k in 0..<length { table[p * length + k] = Float(row[k] / total) }

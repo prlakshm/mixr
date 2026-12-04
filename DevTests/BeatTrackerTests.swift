@@ -277,6 +277,16 @@ func runTests(_ repo: URL) throws {
     for i in 0..<min(mel.values.count, reference.mel.count) { worst = max(worst, abs(mel.values[i] - reference.mel[i])) }
     check("largest absolute difference <= \(melTolerance)", mel.frames == reference.melFrames && worst <= melTolerance, "worst \(worst)")
 
+    section("Resampler against soxr (first 12 s of the clip at 22050 Hz)")
+    for rate in [44_100, 48_000] {
+        let data = try Data(contentsOf: fixtures.appendingPathComponent("resample\(rate).f32"))
+        let soxr = data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+        let mine = BeatTrackerDSP.resample(BeatTrackerDSP.mixToMono(clips[rate]!.channels), from: Double(rate))
+        var worstSample: Float = 0
+        for i in 0..<min(soxr.count, mine.count) { worstSample = max(worstSample, abs(mine[i] - soxr[i])) }
+        check("\(rate) Hz -> 22050 Hz: largest absolute difference <= 2e-3", mine.count >= soxr.count && worstSample <= 2e-3, "worst \(worstSample)")
+    }
+
     section("Core ML on Python's mel: same frames")
     let r22 = reference.clips["22050"]!
     let logits = try tracker.frameLogits(mel: reference.mel, frames: reference.melFrames)
