@@ -164,8 +164,9 @@ nonisolated final class StemSeparationPipeline {
         (frameCount(sampleCount: sampleCount) + frames - 1) / frames
     }
 
-    /// Separates everything `source` delivers. `progress` runs from 0 to 1
-    /// when `expectedSampleCount` is known; `isCancelled` is polled between
+    /// Separates everything `source` delivers. `progress` receives strictly
+    /// rising values that end with exactly one 1 (only the 1 when
+    /// `expectedSampleCount` is unknown); `isCancelled` is polled between
     /// stems and segments.
     nonisolated func run(
         source: Source,
@@ -187,7 +188,8 @@ nonisolated final class StemSeparationPipeline {
         var lastProgress = 0.0
         func report(segment: Int, fraction: Double) {
             guard let progress, let expectedSegments else { return }
-            let value = min(1, (Double(segment) + fraction) / Double(expectedSegments))
+            // Short of 1 until the end: the expected length may be an estimate.
+            let value = min(0.99, (Double(segment) + fraction) / Double(expectedSegments))
             if value > lastProgress {
                 lastProgress = value
                 progress(value)

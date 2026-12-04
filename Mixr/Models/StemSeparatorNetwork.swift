@@ -220,11 +220,17 @@ nonisolated final class StemSeparatorMPSGraphNetwork: StemSeparatorNetwork {
 
     /// Reads the weights and compiles the four graphs for one block size.
     /// `estimate` does this on first use; calling it earlier moves the cost.
-    nonisolated func prepare(frames: Int, bins: Int) throws {
-        _ = try compiled(Size(frames: frames, bins: bins))
+    /// `stemPrepared` runs after each stem's graph is ready and may throw
+    /// (`CancellationError`) to stop.
+    nonisolated func prepare(
+        frames: Int, bins: Int, stemPrepared: (Int) throws -> Void = { _ in }
+    ) throws {
+        _ = try compiled(Size(frames: frames, bins: bins), stemPrepared: stemPrepared)
     }
 
-    private nonisolated func compiled(_ size: Size) throws -> [MPSGraphExecutable] {
+    private nonisolated func compiled(
+        _ size: Size, stemPrepared: (Int) throws -> Void = { _ in }
+    ) throws -> [MPSGraphExecutable] {
         if let ready = executables[size] { return ready }
         let multiple = StemSeparatorModel.sizeMultiple
         guard size.frames > 0, size.bins > 0,
@@ -233,7 +239,7 @@ nonisolated final class StemSeparatorMPSGraphNetwork: StemSeparatorNetwork {
 
         let shape = [1, size.frames, size.bins, StemSeparatorModel.channels].map { NSNumber(value: $0) }
         var built: [MPSGraphExecutable] = []
-        for stem in StemSeparatorModel.stems {
+        for (index, stem) in StemSeparatorModel.stems.enumerated() {
             // One stem at a time: its float32 tensors are released as soon
             // as the graph has been compiled.
             let executable: MPSGraphExecutable = try autoreleasepool {
@@ -250,6 +256,7 @@ nonisolated final class StemSeparatorMPSGraphNetwork: StemSeparatorNetwork {
                     compilationDescriptor: nil)
             }
             built.append(executable)
+            try stemPrepared(index)
         }
         executables[size] = built
         return built

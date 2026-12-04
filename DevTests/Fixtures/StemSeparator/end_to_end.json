@@ -1,0 +1,62 @@
+{
+ "inputSHA256": "a8440460f6ada0024aa8282c0dad2d57b10713f5c5472b8ec4dd7ac8e10b5a7c",
+ "python": {
+  "foldedVsUnfoldedDB": {
+   "bass": 144.47466488998455,
+   "drums": 115.191777303848,
+   "other": 126.55648643747574,
+   "vocals": 123.00127223417824
+  },
+  "separatorSumVsInputDB": 26.952432857513344,
+  "shippedWeightsVsSeparatorDB": {
+   "bass": 88.58980222374369,
+   "drums": 62.83649864988227,
+   "other": 70.33600045528922,
+   "vocals": 68.83602697816805
+  },
+  "standaloneVsSeparatorDB": {
+   "bass": 138.00955624459587,
+   "drums": 116.93718384976125,
+   "other": 121.55171157627808,
+   "vocals": 121.39437522551592
+  }
+ },
+ "reference": "spleeter.separator.Separator('spleeter:4stems-16kHz').separate(), spleeter 2.4.0, TensorFlow 2.15.0, float32 checkpoint weights",
+ "sampleRate": 44100,
+ "samples": 551250,
+ "stems": {
+  "bass": {
+   "file": "end_to_end_bass.flac",
+   "peak": 0.32663723826408386,
+   "rmsDB": -19.850085692747342,
+   "scale": 0.32664720674573505,
+   "storageSignalToDifferenceDB": 91.65446975904462,
+   "storedSHA256": "448ef70e21178fd2b4799038aba6c3855479879dffb5de7f13f4fac4bac69265"
+  },
+  "drums": {
+   "file": "end_to_end_drums.flac",
+   "peak": 0.3304910659790039,
+   "rmsDB": -33.93539238705935,
+   "scale": 0.3305011520737327,
+   "storageSignalToDifferenceDB": 77.47721210811152,
+   "storedSHA256": "a2cec5beda2dcd95f299a403f08a1823703d32974f1a7aa3187220993667ab8c"
+  },
+  "other": {
+   "file": "end_to_end_other.flac",
+   "peak": 0.20649337768554688,
+   "rmsDB": -26.10307117326107,
+   "scale": 0.2064996795556505,
+   "storageSignalToDifferenceDB": 89.39135570479856,
+   "storedSHA256": "e3960ce957156dda69c9ecf4ed7bd96a4b3e85b822c9f26383ac0b05bf36bba2"
+  },
+  "vocals": {
+   "file": "end_to_end_vocals.flac",
+   "peak": 0.1787821650505066,
+   "rmsDB": -24.149823491476354,
+   "scale": 0.17878762121570482,
+   "storageSignalToDifferenceDB": 92.58793534621597,
+   "storedSHA256": "6781f36718b4358d7ace4b68405a48bd0e77f9774300799726efbc4f426ceb45"
+  }
+ },
+ "storage": "per stem: 16-bit FLAC of stem / scale (scale = peak x 32768 / 32767); storedSHA256 is of the interleaved little-endian int16 samples in the FLAC"
+}

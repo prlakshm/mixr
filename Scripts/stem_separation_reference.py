@@ -555,6 +555,7 @@ def build_fixtures(input_path, out_dir, export_dir, matched_dir=None):
         stored = signal_to_difference_db(stem, decoded.astype(np.float64) * scale)
         stems[instrument] = {
             "file": name,
+            "storedSHA256": hashlib.sha256(pcm.astype("<i2").tobytes()).hexdigest(),
             "scale": scale,
             "peak": peak,
             "rmsDB": 10.0 * np.log10(max(float((stem ** 2).mean()), 1e-30)),
@@ -563,7 +564,8 @@ def build_fixtures(input_path, out_dir, export_dir, matched_dir=None):
     write_json(os.path.join(out_dir, END_TO_END_NAME), {
         "reference": "spleeter.separator.Separator('spleeter:4stems-16kHz').separate(), spleeter 2.4.0, "
                      "TensorFlow %s, float32 checkpoint weights" % tf().__version__,
-        "storage": "per stem: 16-bit FLAC of stem / scale (scale = peak x 32768 / 32767)",
+        "storage": "per stem: 16-bit FLAC of stem / scale (scale = peak x 32768 / 32767); "
+                   "storedSHA256 is of the interleaved little-endian int16 samples in the FLAC",
         "sampleRate": SAMPLE_RATE,
         "samples": samples,
         "inputSHA256": sha256_of_int16(waveform),

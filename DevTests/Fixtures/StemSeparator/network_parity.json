@@ -1,0 +1,43 @@
+{
+ "arrays": [
+  {
+   "count": 98304,
+   "name": "input",
+   "offset": 0
+  },
+  {
+   "count": 98304,
+   "name": "vocals",
+   "offset": 393216
+  },
+  {
+   "count": 98304,
+   "name": "drums",
+   "offset": 786432
+  },
+  {
+   "count": 98304,
+   "name": "bass",
+   "offset": 1179648
+  },
+  {
+   "count": 98304,
+   "name": "other",
+   "offset": 1572864
+  }
+ ],
+ "bins": 384,
+ "channels": 2,
+ "dtype": "float32",
+ "file": "network_parity.f32",
+ "firstFrame": 8,
+ "float32CheckpointVsShippedWeightsDB": {
+  "bass": 88.74727631442855,
+  "drums": 77.48267910793307,
+  "other": 80.01464171275772,
+  "vocals": 67.37600228274914
+ },
+ "frames": 128,
+ "layout": "frames x bins x channels, row-major",
+ "weights": "the app's weight files, batch norm unfolded (tf.nn.batch_normalization)"
+}

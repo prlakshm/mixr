@@ -130,16 +130,19 @@ nonisolated enum StemSeparator {
         isCancelled: () -> Bool = { false }
     ) throws -> Output {
         let started = uptime()
+        if isCancelled() { throw CancellationError() }
         guard let weightsDirectory = options.weightsDirectory ?? StemSeparatorWeights.bundledDirectory() else {
             throw Failure.weightsNotFound
         }
         let weights = try StemSeparatorWeights(directory: weightsDirectory)
         let reader = try StemSeparatorAudioReader(url: audioFile)
+        // Nothing to separate: say so before the networks are loaded.
+        guard reader.estimatedSampleCount > 0 else { throw Failure.emptyAudio(audioFile) }
         let network = try StemSeparatorMPSGraphNetwork(
             weights: weights, verifyChecksums: options.verifyWeightChecksums)
         try network.prepare(
-            frames: StemSeparatorModel.segmentFrames, bins: StemSeparatorModel.frequencyBins)
-        if isCancelled() { throw CancellationError() }
+            frames: StemSeparatorModel.segmentFrames, bins: StemSeparatorModel.frequencyBins,
+            stemPrepared: { _ in if isCancelled() { throw CancellationError() } })
         let loadSeconds = uptime() - started
 
         let stems = StemSeparatorModel.stems
