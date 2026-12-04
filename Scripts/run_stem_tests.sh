@@ -25,6 +25,9 @@
 #       Local measurement: separate the file as the app would (AVFoundation
 #       decode, 16-bit stems) under /usr/bin/time -l.
 #
+#   Scripts/run_stem_tests.sh --memory
+#       Local measurement: memory footprint after each stage of a separation.
+#
 # Environment: STEM_PYTHON (python with spleeter, default the Mixr venv),
 # FFMPEG (default ~/bin/ffmpeg), STEM_KEEP=1 keeps the work folder.
 set -euo pipefail
@@ -81,6 +84,9 @@ case "${1:-}" in
   --time)
     [[ $# -eq 2 ]] || { echo "usage: $0 --time <audio file>" >&2; exit 2; }
     /usr/bin/time -l "$WORK/stem_tests" "$ROOT" separate "$2" "$WORK/swift-stems" pcm16
+    ;;
+  --memory)
+    "$WORK/stem_tests" "$ROOT" memory
     ;;
   *)
     echo "unknown option $1" >&2

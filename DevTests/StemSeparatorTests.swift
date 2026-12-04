@@ -17,9 +17,10 @@ import MetalPerformanceShadersGraph
 //   stem_tests <repo> separate <audio> <out dir> [pcm16|float32]
 //   stem_tests <repo> compare <stems dir> <reference stems dir>
 //   stem_tests <repo> decode <audio> <reference.wav>
+//   stem_tests <repo> memory
 //
-// The last three are for local measurements on audio that is not in the
-// repository; they assert nothing.
+// The last four are local measurements (three of them on audio that is not
+// in the repository); they assert nothing.
 
 // MARK: Tolerances (enforced; the values seen are printed beside each check)
 
@@ -1578,6 +1579,37 @@ func measureSeparate(_ context: Context, audio: URL, directory: URL, format: Ste
     }
 }
 
+/// Where the memory goes: the footprint after each stage of a separation.
+func measureMemory(_ context: Context) throws {
+    func megabytes() -> String { fmt(Double(footprintBytes()) / 1e6) + " MB" }
+    print("start                                         \(megabytes())")
+    let weights = try StemSeparatorWeights(directory: context.weightsDirectory)
+    let network = try StemSeparatorMPSGraphNetwork(weights: weights)
+    try network.prepare(frames: StemSeparatorModel.segmentFrames, bins: StemSeparatorModel.frequencyBins)
+    print("four graphs compiled (weights inside them)    \(megabytes())")
+    let pipeline = StemSeparationPipeline(network: network)
+    print("pipeline allocated (\(fmt(Double(StemSeparationPipeline.workBufferBytes) / 1e6)) MB of buffers)       \(megabytes())")
+    var noise = Noise(state: 9)
+    var remaining = 3 * 524_288
+    var segment = 0
+    _ = try pipeline.run(
+        source: { left, right, capacity in
+            let count = min(capacity, remaining)
+            for i in 0..<count {
+                left[i] = noise.next() * 0.25
+                right[i] = noise.next() * 0.25
+            }
+            remaining -= count
+            return count
+        },
+        sink: { stem, _, _, _ in
+            guard stem == 3 else { return }
+            segment += 1
+            print("after segment \(segment)                               \(megabytes())")
+        })
+    print("gpu memory allocated by this process          \(fmt(Double(metalDevice.currentAllocatedSize) / 1e6)) MB on \(metalDevice.name)")
+}
+
 func measureCompare(stems: URL, reference: URL) throws {
     print("stems      \(stems.path)")
     print("reference  \(reference.path)")
@@ -1631,20 +1663,32 @@ func measureDecode(audio: URL, reference: URL) throws {
         }
         if d.decibels > best.db { best = (lag, d.decibels) }
     }
-    var whole = Difference()
+    var whole = Difference(), sixteen = Difference()
+    var beyond = 0
+    var peak: Float = 0
+    func rounded(_ x: Float) -> Double { Double(max(-32_768, min(32_767, (x * 32_768).rounded())) / 32_768) }
     for i in 0..<ref.audio.count where i + best.lag >= 0 && i + best.lag < left.count {
-        whole.add(Double(ref.audio.left[i]), Double(left[i + best.lag]))
-        whole.add(Double(ref.audio.right[i]), Double(right[i + best.lag]))
+        let l = left[i + best.lag], r = right[i + best.lag]
+        whole.add(Double(ref.audio.left[i]), Double(l))
+        whole.add(Double(ref.audio.right[i]), Double(r))
+        sixteen.add(Double(ref.audio.left[i]), rounded(l))
+        sixteen.add(Double(ref.audio.right[i]), rounded(r))
+        if abs(l) > 1 { beyond += 1 }
+        if abs(r) > 1 { beyond += 1 }
+        peak = max(peak, abs(l), abs(r))
     }
     print("best alignment: AVFoundation sample i + \(best.lag) = reference sample i; "
         + "signal-to-difference there \(fmt(whole.decibels, 1)) dB over the overlap, largest difference \(sci(whole.largest))")
+    print("AVFoundation's decode peaks at \(fmt(Double(peak), 4)) with \(beyond) samples beyond full scale; "
+        + "rounded and clipped to 16 bits like the reference it is \(fmt(sixteen.decibels, 1)) dB from it, "
+        + "largest difference \(sci(sixteen.largest))")
 }
 
 // MARK: - Main
 
 let arguments = CommandLine.arguments
 guard arguments.count >= 2 else {
-    print("usage: stem_tests <repo root> [emit-clip <wav> | separate <audio> <dir> [pcm16|float32] | compare <stems> <reference> | decode <audio> <wav>]")
+    print("usage: stem_tests <repo root> [emit-clip <wav> | separate <audio> <dir> [pcm16|float32] | compare <stems> <reference> | decode <audio> <wav> | memory]")
     exit(2)
 }
 let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("mixr-stem-tests-\(UUID().uuidString)")
@@ -1672,6 +1716,8 @@ do {
     case "decode":
         guard arguments.count == 5 else { throw TestError("decode needs an audio file and a reference WAV") }
         try measureDecode(audio: URL(fileURLWithPath: arguments[3]), reference: URL(fileURLWithPath: arguments[4]))
+    case "memory":
+        try measureMemory(context)
     case "test":
         let clipSamples = SyntheticClip.interleaved()
         let clip = SyntheticClip.stereo(clipSamples)

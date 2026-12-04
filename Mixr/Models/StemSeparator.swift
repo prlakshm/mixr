@@ -99,10 +99,14 @@ nonisolated enum StemSeparator {
     /// The audio is decoded with AVFoundation to 44.1 kHz stereo; mono is
     /// doubled and extra channels dropped, as Spleeter does. The work runs
     /// on a background task whatever actor calls this. `progress` receives
-    /// rising values from 0 to 1 on that background task. Cancelling the
-    /// calling task stops the work within one stem of one segment and
-    /// throws `CancellationError`; existing stem files in `directory` are
-    /// only replaced when the separation finishes.
+    /// strictly rising values that end with 1, on that background task.
+    /// Cancelling the calling task stops the work within one stem of one
+    /// segment and throws `CancellationError`; existing stem files in
+    /// `directory` are only replaced when the separation finishes.
+    ///
+    /// Stems can exceed full scale even when the song does not. The default
+    /// 16-bit files clip there, exactly as the Python reference's files do,
+    /// and `Output.clippedSamples` says how often; `.float32` keeps them.
     nonisolated static func separate(
         audioFile: URL,
         into directory: URL,
@@ -358,7 +362,8 @@ nonisolated final class StemSeparatorAudioReader {
         pendingCount = Int(convertedBuffer.frameLength)
         switch status {
         case .haveData, .inputRanDry:
-            break
+            // Nothing came out and nothing more can go in: that is the end.
+            if pendingCount == 0, fileEnded { ended = true }
         case .endOfStream:
             ended = true
         case .error:

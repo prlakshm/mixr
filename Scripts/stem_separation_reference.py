@@ -25,7 +25,7 @@ Commands:
     padding   Prints TensorFlow's SAME padding for the three layer shapes the
               network uses, proved against explicit padding.
 
-`Scripts/run_stem_tests.sh fixtures` drives `fixtures` with the deterministic
+`Scripts/run_stem_tests.sh --fixtures` drives `fixtures` with the deterministic
 synthetic clip that the Swift test harness generates. One clip per process:
 a second `Separator.separate()` call returns the first clip again.
 """

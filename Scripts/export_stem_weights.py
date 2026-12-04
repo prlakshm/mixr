@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export the Spleeter 4stems checkpoint as float16 weight files for Mixr.
+"""Export the Spleeter 4stems checkpoint as weight files for Mixr (float16 kernels).
 
 Run with the Spleeter virtualenv (TensorFlow + numpy), nothing is downloaded:
 
@@ -25,12 +25,14 @@ TensorFlow checkpoint variable, written in the checkpoint's own element order
 
 Precision. The seven kernels with at least 100,000 elements (99.0 % of all
 values) are rounded to float16. Everything smaller (biases, batch-norm
-vectors and the six small kernels, 96,725 values per instrument) stays
-float32: that costs 0.19 MB per file and is worth 13 to 17 dB of agreement
-with the float32 reference, because a rounded bias or batch-norm scale shifts
-a whole feature map the same way while kernel rounding averages out. Measured
-with `Scripts/stem_separation_reference.py confirm`; `--float16-min-elements 0`
-writes every tensor as float16 instead.
+vectors and the six small kernels, 96,711 values per instrument) stays
+float32: that costs 0.19 MB per file. On the two 12.5 s clips it was measured
+on (one synthetic, one local excerpt of a song) it brought the stems 12 to
+16 dB closer to the float32 reference than rounding everything: a rounded
+bias or batch-norm scale shifts a whole feature map the same way, while the
+rounding of a large kernel averages out. `Scripts/stem_separation_reference.py
+confirm` prints the agreement of the files as written;
+`--float16-min-elements 0` writes every tensor as float16 instead.
 
 The batch normalisation is folded into a per-channel scale and offset by the
 app when it loads the file (`StemSeparatorWeights.swift`); the rendered-PCM
