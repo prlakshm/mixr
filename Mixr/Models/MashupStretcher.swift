@@ -123,27 +123,69 @@ nonisolated enum MashupStretcher {
         let range = (frames ?? 0..<total).clamped(to: 0..<total)
         let channels = input.count
         guard channels > 0, !range.isEmpty, outputFrames > 0 else { throw StretchError.emptyInput }
-        let (block, interval) = window.samples(sampleRate: sampleRate)
-        guard block > 0, interval > 0 else { throw StretchError.badWindow }
-
-        var flat = [Float](repeating: 0, count: channels * outputFrames)
         var inputPointers: [UnsafePointer<Float>?] = []
         inputPointers.reserveCapacity(channels)
-        let code = withChannelPointers(input, offset: range.lowerBound, 0, &inputPointers) { ins -> Int32 in
-            flat.withUnsafeMutableBufferPointer { out -> Int32 in
+        return try withChannelPointers(input, offset: range.lowerBound, 0, &inputPointers) { ins in
+            try stretchCore(inputs: ins, frames: range.count, outputFrames: outputFrames, sampleRate: sampleRate, semitones: semitones, window: window,
+                            formantCorrection: formantCorrection, tooShort: { input.map { Array($0[range]) } })
+        }
+    }
+
+    /// The same stretch of input as one pointer per channel, each `frames` long and valid for the call (a source that reads
+    /// from files hands over memory the system takes back the moment it is released). The same samples the arrays give.
+    static func timeStretch(
+        pointers: [UnsafePointer<Float>?],
+        frames: Int,
+        sampleRate: Double = 44_100,
+        stretchFactor: Double,
+        semitones: Double,
+        stem: MashupStem,
+        settings: Settings = Settings()
+    ) throws -> Output {
+        let outputFrames = Int((Double(frames) / stretchFactor).rounded(.toNearestOrEven))
+        guard !pointers.isEmpty, pointers.allSatisfy({ $0 != nil }), frames > 0, outputFrames > 0 else { throw StretchError.emptyInput }
+        return try stretchCore(inputs: pointers, frames: frames, outputFrames: outputFrames, sampleRate: sampleRate, semitones: semitones,
+                               window: settings.window(for: stem), formantCorrection: settings.correctsFormants(semitones: semitones),
+                               tooShort: { pointers.map { Array(UnsafeBufferPointer(start: $0!, count: frames)) } })
+    }
+
+    /// The library call, on input that is already pinned (`inputs`: one pointer per channel, `frames` long).
+    private static func stretchCore(
+        inputs ins: [UnsafePointer<Float>?], frames: Int, outputFrames: Int, sampleRate: Double, semitones: Double,
+        window: Window, formantCorrection: Bool, tooShort: () -> [[Float]]
+    ) throws -> Output {
+        let channels = ins.count
+        let (block, interval) = window.samples(sampleRate: sampleRate)
+        guard block > 0, interval > 0 else { throw StretchError.badWindow }
+        var code: Int32 = 0
+        var out: [[Float]] = []
+        if channels == 2 {
+            // The library writes straight into the two channel arrays: no second, interleaved copy of the output.
+            var left = [Float](repeating: 0, count: outputFrames), right = [Float](repeating: 0, count: outputFrames)
+            code = left.withUnsafeMutableBufferPointer { l -> Int32 in
+                right.withUnsafeMutableBufferPointer { r -> Int32 in
+                    let outs: [UnsafeMutablePointer<Float>?] = [l.baseAddress!, r.baseAddress!]
+                    return mixr_signalsmith_stretch_exact(
+                        ins, Int32(channels), Int32(frames), outs, Int32(outputFrames),
+                        Int32(block), Int32(interval), Float(semitones), formantCorrection ? 1 : 0)
+                }
+            }
+            out = [left, right]
+        } else {
+            var flat = [Float](repeating: 0, count: channels * outputFrames)
+            code = flat.withUnsafeMutableBufferPointer { out -> Int32 in
                 let outs: [UnsafeMutablePointer<Float>?] = (0..<channels).map { out.baseAddress! + $0 * outputFrames }
                 return mixr_signalsmith_stretch_exact(
-                    ins, Int32(channels), Int32(range.count), outs, Int32(outputFrames),
+                    ins, Int32(channels), Int32(frames), outs, Int32(outputFrames),
                     Int32(block), Int32(interval), Float(semitones), formantCorrection ? 1 : 0)
             }
+            out = (0..<channels).map { Array(flat[($0 * outputFrames)..<(($0 + 1) * outputFrames)]) }
         }
         switch code {
         case MIXR_STRETCH_OK:
-            let out = (0..<channels).map { Array(flat[($0 * outputFrames)..<(($0 + 1) * outputFrames)]) }
             return Output(channels: out, method: .stretched)
         case MIXR_STRETCH_TOO_SHORT:
-            let out = input.map { fourierResample(Array($0[range]), to: outputFrames) }
-            return Output(channels: out, method: .resampled)
+            return Output(channels: tooShort().map { fourierResample($0, to: outputFrames) }, method: .resampled)
         default:
             throw StretchError.libraryFailed(code)
         }
@@ -171,12 +213,12 @@ nonisolated enum MashupStretcher {
     /// Pins every channel's storage and hands the shim one base pointer per channel, moved `offset` frames in.
     private static func withChannelPointers<R>(
         _ channels: [[Float]], offset: Int, _ index: Int, _ pointers: inout [UnsafePointer<Float>?],
-        _ body: ([UnsafePointer<Float>?]) -> R
-    ) -> R {
-        if index == channels.count { return body(pointers) }
-        return channels[index].withUnsafeBufferPointer { buffer in
+        _ body: ([UnsafePointer<Float>?]) throws -> R
+    ) rethrows -> R {
+        if index == channels.count { return try body(pointers) }
+        return try channels[index].withUnsafeBufferPointer { buffer in
             pointers.append(buffer.baseAddress.map { $0 + offset })
-            return withChannelPointers(channels, offset: offset, index + 1, &pointers, body)
+            return try withChannelPointers(channels, offset: offset, index + 1, &pointers, body)
         }
     }
 

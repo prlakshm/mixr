@@ -1159,5 +1159,62 @@ do {
     check("entrance", false, "\(error)")
 }
 
+// MARK: - 16. Stems read from files a stretch at a time, and no diagnostic taps: the same mix
+
+do {
+    // A phone cannot hold a record's four stems as arrays, the buses, the taps and the master at once. The renderer
+    // asks its source for each stretch when it needs it (here: 32-bit float WAV files, mapped and read a range at a
+    // time, into buffers the system takes back at once), and a render that only wants the mix drops the taps. Neither
+    // may change a sample of the mix.
+    guard let r = ringRender else { throw Missing("no ring render") }
+    let leadSong = MashupRenderFixtures.lead("synth-lead-ring", tail: "o")
+    let folder = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("mixr-mashup-stream-\(getpid())")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    func fileSource(_ song: SynthSong, shift: Int = 0) throws -> MashupStemSource {
+        var readers: [MashupStem: MashupWAV.Reader] = [:]
+        for stem in MashupStem.allCases {
+            let url = folder.appendingPathComponent("\(song.analysis.id)-\(stem.rawValue).wav")
+            try MashupWAV.writeFloat(song.stems[stem], sampleRate: fs, to: url)
+            readers[stem] = try MashupWAV.Reader(url)
+        }
+        let files = readers
+        func moved(_ range: Range<Int>) -> Range<Int> { (range.lowerBound + shift)..<(range.upperBound + shift) }
+        return MashupStemSource(frames: { files[$0]!.frames },
+                                read: { stem, range in MashupDSP.stereo(try files[stem]!.read(moved(range))) },
+                                readBuffers: { stem, range in files[stem]!.readBuffers(moved(range)) })
+    }
+    func render(_ leadSource: MashupStemSource, _ guestSource: MashupStemSource, taps: Bool) throws -> MashupRender {
+        var options = MashupRenderer.Options()
+        options.keepTaps = taps
+        let input = MashupRenderInput(plan: r.plan, lead: leadSong.analysis, guest: guestSong.analysis, leadSource: leadSource, guestSource: guestSource, riser: riserAudio)
+        return try MashupRenderer.render(input, options: options)
+    }
+    let files = (lead: try fileSource(leadSong), guest: try fileSource(guestSong))
+    let streamed = try render(files.lead, files.guest, taps: true)
+    let tapless = try render(files.lead, files.guest, taps: false)
+    // The same files, read through the array path only (a source with no buffers to give).
+    var arraysOnly = files
+    arraysOnly.lead.readBuffers = nil; arraysOnly.guest.readBuffers = nil
+    let viaArrays = try render(arraysOnly.lead, arraysOnly.guest, taps: false)
+    check("streaming: stems read from files a stretch at a time give the in-memory render's mix, sample for sample",
+          bitIdentical(streamed.channels, r.render.channels), "\(streamed.channels[0].count) frames, \(r.render.channels[0].count) in memory")
+    check("streaming: the voice taps and the lead's drums are the in-memory render's samples too",
+          streamed.leadVoice == r.render.leadVoice && streamed.guestVoice == r.render.guestVoice && streamed.leadDrums == r.render.leadDrums)
+    check("streaming: a source that has no buffers (arrays only) gives the same mix", bitIdentical(viaArrays.channels, r.render.channels))
+    check("no taps: the mix is the same samples as with them, and the report, the automation and the placements are unchanged",
+          bitIdentical(tapless.channels, r.render.channels) && tapless.report.lufs == r.render.report.lufs
+            && tapless.report.master.truePeakDb == r.render.report.master.truePeakDb
+            && tapless.automation.count == r.render.automation.count && tapless.placements == r.render.placements)
+    check("no taps: no tap is kept (the two voices, the drums and the kick are empty)",
+          tapless.leadVoice.isEmpty && tapless.guestVoice.isEmpty && tapless.leadDrums.isEmpty && tapless.guestDrums.isEmpty && tapless.programmedKick.isEmpty)
+    // The comparison can tell: a source one frame off (what a misplaced range would feed) is not the same mix.
+    let off = try render(try fileSource(leadSong, shift: 1), files.guest, taps: false)
+    check("streaming: the comparison has teeth — a lead source read one frame late does NOT give the same mix",
+          !bitIdentical(off.channels, r.render.channels))
+} catch {
+    check("streaming", false, "\(error)")
+}
+
 print("\n\(passes) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)
