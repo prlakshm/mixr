@@ -4,7 +4,7 @@ import Foundation
 /// Signal processing in front of the beat network: any-rate PCM to mono 22050 Hz, then the log-mel
 /// spectrogram exactly as beat_this computes it (torchaudio MelSpectrogram, n_fft 1024, hop 441,
 /// 128 slaney mels 30-11000 Hz, magnitude, STFT scaled by 1/sqrt(n_fft), log1p(1000 x)).
-enum BeatTrackerDSP {
+nonisolated enum BeatTrackerDSP {
     static let targetRate = 22_050.0
     static let fftSize = 1024
     static let hop = 441
@@ -41,7 +41,7 @@ enum BeatTrackerDSP {
     private static func gcd(_ a: Int, _ b: Int) -> Int { b == 0 ? a : gcd(b, a % b) }
 
     /// Band-limited resampling after soxr's HQ design: a Kaiser-windowed sinc low-pass with 126.4 dB stop-band
-    /// attenuation (beta 12.97), pass band to 0.9136 and stop band from 1.0 of f = min(input rate, 22050) / 2,
+    /// attenuation (beta 12.97), pass band to 0.9136 and stop band from 1.0 of f = min(input rate, output rate) / 2,
     /// so the -6 dB cutoff is 0.9568 f. The length follows the Kaiser formula for a prototype designed at
     /// input rate x up (383 taps for 44.1 -> 22.05 kHz, about 416 per output sample for 48 kHz), linear phase
     /// with the delay removed, unity pass-band gain, silence beyond the ends.
@@ -52,7 +52,7 @@ enum BeatTrackerDSP {
         let up = Int(outRate.rounded()) / g
         let phases = up <= 1024 ? up : 1024
         let attenuation = 126.4, beta = 0.1102 * (attenuation - 8.7)
-        let f = min(inRate, targetRate) / 2
+        let f = min(inRate, outRate) / 2
         let cutoff = 0.9568 * f / inRate                       // cycles per input sample
         let width = 0.0864 * f
         let designTaps = Int(((attenuation - 7.95) / (2.285 * 2 * Double.pi * width / (inRate * Double(up))) + 1).rounded(.up)) | 1
