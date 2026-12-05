@@ -1,0 +1,256 @@
+{
+ "schema": 2,
+ "name": "heat-waves-x-good-4-u",
+ "songs": [
+  "heat-waves",
+  "good-4-u"
+ ],
+ "python": {
+  "style": "switch",
+  "plan": [
+   [
+    6,
+    [
+     0,
+     1,
+     2,
+     3
+    ]
+   ],
+   [
+    12,
+    [
+     4
+    ]
+   ]
+  ],
+  "semis": 0,
+  "lead_semis": 0,
+  "lead": "Heat Waves",
+  "guest": "good 4 u",
+  "bpm": 87,
+  "bar": 2.7586206896551726,
+  "rates": [
+   1.076,
+   1.044
+  ],
+  "guest_share": 0.312,
+  "sections": [
+   {
+    "label": "chorus",
+    "start": 10,
+    "bars": 4
+   },
+   {
+    "label": "chorus",
+    "start": 14,
+    "bars": 4
+   },
+   {
+    "label": "chorus",
+    "start": 18,
+    "bars": 4
+   },
+   {
+    "label": "chorus",
+    "start": 22,
+    "bars": 4
+   },
+   {
+    "label": "chorus",
+    "start": 26,
+    "bars": 4
+   },
+   {
+    "label": "chorus",
+    "start": 30,
+    "bars": 4
+   },
+   {
+    "label": "chorus",
+    "start": 34,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "verse",
+    "start": 38,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "chorus",
+    "start": 42,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "chorus",
+    "start": 46,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "verse2",
+    "start": 50,
+    "bars": 4
+   },
+   {
+    "label": "verse2",
+    "start": 54,
+    "bars": 4
+   },
+   {
+    "label": "pre",
+    "start": 58,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "final",
+    "start": 62,
+    "bars": 4
+   },
+   {
+    "label": "final",
+    "start": 66,
+    "bars": 4
+   },
+   {
+    "label": "tail",
+    "start": 70,
+    "bars": 4
+   }
+  ],
+  "clashes": [
+   {
+    "lead_block": 6,
+    "guest_block": 0,
+    "blocks": 4,
+    "consonance": 0.277,
+    "sour": 0.09
+   },
+   {
+    "lead_block": 12,
+    "guest_block": 4,
+    "blocks": 1,
+    "consonance": 0.292,
+    "sour": 0.075
+   }
+  ],
+  "conf": [
+   0.5,
+   0.75
+  ],
+  "grid": [
+   0.9999999999999967,
+   0.6710963110594577
+  ],
+  "guest_labels": [
+   "verse",
+   "verse",
+   "pre",
+   "chorus",
+   "chorus",
+   "verse2",
+   "chorus",
+   "break",
+   "bridge",
+   "bridge",
+   "bridge",
+   "final",
+   "final"
+  ],
+  "approved_layout": false,
+  "report": {
+   "turns": [
+    {
+     "block": 6,
+     "blocks": [
+      0,
+      1,
+      2,
+      3
+     ],
+     "t_in": 93.5,
+     "t_out": 138.15,
+     "why": [
+      "line",
+      "line"
+     ],
+     "lag_ms": 0,
+     "phase_ms": -59,
+     "phase_conf": null,
+     "gain_db": 8.0
+    },
+    {
+     "block": 12,
+     "blocks": [
+      4
+     ],
+     "t_in": 159.79,
+     "t_out": 170.78,
+     "why": [
+      "line",
+      "line"
+     ],
+     "lag_ms": 0,
+     "phase_ms": 51,
+     "phase_conf": null,
+     "gain_db": 8.0
+    }
+   ],
+   "teaser_bars": 0,
+   "zero_ms": -43,
+   "lead_rel_ms": 0,
+   "lead_phase_conf": 1.12,
+   "answers": [],
+   "peak": null,
+   "end_src": [
+    208.49,
+    235.17
+   ],
+   "ending": "fade",
+   "voice_fades": false,
+   "last_word": 205.58
+  },
+  "auto": {
+   "key_fit": 0.28,
+   "key_sour": 0.087,
+   "climax_db": [
+    -0.1,
+    -0.6
+   ],
+   "chorus_blocks": [
+    11,
+    5
+   ],
+   "tempos": [
+    80.8,
+    83.3
+   ],
+   "stretch": 0.015,
+   "switch_because": "grid",
+   "lead_because": "picked first",
+   "tempo_because": "lead's club tempo",
+   "key_because": "most consonant",
+   "weak_match": [
+    "beat grid untrusted"
+   ],
+   "a_turn": 2,
+   "chorus_only": false,
+   "early_layer": false,
+   "b_start": null
+  },
+  "ending_measures": {
+   "final_block": 13,
+   "record_stop": null,
+   "in_front_after": null,
+   "t_cut": null,
+   "line_through": 210.05020483641536,
+   "last_voice": 222.66
+  }
+ },
+ "approved": null,
+ "approvedOnOtherAnalysis": false
+}

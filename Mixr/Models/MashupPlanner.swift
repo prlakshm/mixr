@@ -296,6 +296,10 @@ nonisolated enum MashupPlanner {
     static let fadeBars = 4.0        // a record stopped mid-song fades over 4 bars
     static let holdDb = 4.0          // after the last chorus, blocks within 4 dB still belong
     static let switchVoiceDistance = 0.5
+    /// A key must lead its runner-up by this much (profile correlation) to count as "the key" for the same-key shortcut.
+    static let keySure = 0.03
+    /// Key moves whose consonance score is this close are a tie.
+    static let keyTie = 0.005
     static let hop = 0.01
     static let sampleRate = 44100.0
     /// Measured lead of the app's stretcher (Signalsmith Stretch): none. See `Options.rendererLeadSeconds`.
@@ -317,11 +321,35 @@ nonisolated enum MashupPlanner {
         /// 0.0 ms. (Rubber Band, which the Python prototype first rendered with, ran early: see
         /// `rubberBandLeadSeconds`.) The renderer does not depend on this value: it measures its own audio.
         var rendererLeadSeconds: Double = MashupPlanner.signalsmithLeadSeconds
-        init(leadOverride: String? = nil, voiceDrivenEnding: Bool = true, rendererLeadSeconds: Double = MashupPlanner.signalsmithLeadSeconds) {
+        /// Teaser guard (Python `teaserGuard`, Dec 4): a quiet sung teaser before the band comes in does not open the
+        /// body; the body starts where the song is in at full level. False reproduces auto1 (the MashupAuto1 fixtures).
+        var teaserGuard: Bool = true
+        /// Final guard (Python `finalGuard`): a lone last chorus block takes its neighbour in when the voice clearly
+        /// sings on there at chorus level, so the climax is two blocks.
+        var finalGuard: Bool = true
+        /// Entry guard (Python `entryGuard`): a first block that opens more than 18 dB under its own loudest bar
+        /// straddles the band's entry; the blocks are re-aligned to the entry bar once.
+        var entryGuard: Bool = true
+        /// MIXR_LEAD=first: the first song passed carries the band ("picked first"); the measured rule and the ear
+        /// note do not apply. Off by default; the app turns it on for the user's own order.
+        var firstPickedLeads: Bool = false
+        /// Key moves whose score is within this of the best are a tie, settled by a fixed rule (Python KEY_TIE,
+        /// MIXR_KEY_TIE=0 switches it off). The MashupAuto1 fixtures were produced with 0.
+        var keyTie: Double = MashupPlanner.keyTie
+        init(leadOverride: String? = nil, voiceDrivenEnding: Bool = true, rendererLeadSeconds: Double = MashupPlanner.signalsmithLeadSeconds,
+             teaserGuard: Bool = true, finalGuard: Bool = true, entryGuard: Bool = true, firstPickedLeads: Bool = false,
+             keyTie: Double = MashupPlanner.keyTie) {
             self.leadOverride = leadOverride
             self.voiceDrivenEnding = voiceDrivenEnding
             self.rendererLeadSeconds = rendererLeadSeconds
+            self.teaserGuard = teaserGuard
+            self.finalGuard = finalGuard
+            self.entryGuard = entryGuard
+            self.firstPickedLeads = firstPickedLeads
+            self.keyTie = keyTie
         }
+        /// Everything the engine added after auto1 off (the three section guards, the key tie-break): what the MashupAuto1 fixtures were produced with.
+        static var auto1: Options { Options(teaserGuard: false, finalGuard: false, entryGuard: false, keyTie: 0) }
     }
 
     // MARK: Numeric helpers (numpy semantics)
@@ -375,12 +403,14 @@ nonisolated enum MashupPlanner {
         var inferred: Bool
     }
 
-    static func sections(_ s: MashupSongAnalysis, per: Int) -> Sections {
+    static func sections(_ s: MashupSongAnalysis, per: Int, options: Options = Options(), phaseOverride: Int? = nil) -> Sections {
         let bars = s.bars
         let B = 4 * per
         let ts = bars.map(\.t)
         let hook = Set(s.hooks.map { searchsortedRight(ts, $0) - 1 }).sorted()
-        let phase = hook.first.map { (($0 % B) + B) % B } ?? 0
+        // A measured block alignment wins; else the bar of the first hook word; else 0.
+        var phase = s.phase.map { (($0 % B) + B) % B } ?? hook.first.map { (($0 % B) + B) % B } ?? 0
+        if let o = phaseOverride { phase = o }
         let starts = bars.count - B >= phase ? Array(stride(from: phase, through: bars.count - B, by: B)) : []
         let nb = starts.count
         // Python's `voc + harm` concatenates the two lists: a bar's feature is its 12 vocal bins then its
@@ -415,9 +445,10 @@ nonisolated enum MashupPlanner {
             }
         }
         var chorus = seed
+        var level = 0.0
         if seed.contains(true) {
             let seeds = (0..<nb).filter { seed[$0] }
-            let level = median(seeds.map { eng[$0] })
+            level = median(seeds.map { eng[$0] })
             for i in 0..<nb {
                 let sim = seeds.map { dot(Fv[i], Fv[$0]) / dim }.max() ?? -.infinity
                 if sim >= 0.5 && sung[i] >= 0.4 && eng[i] >= 0.9 * level { chorus[i] = true }
@@ -443,8 +474,23 @@ nonisolated enum MashupPlanner {
                 }
             }
         }
-        let first = sung.firstIndex { $0 >= 0.4 } ?? 0
-        let last = sung.lastIndex { $0 >= 0.4 } ?? (nb - 1)
+        var added: Int? = nil
+        if options.finalGuard, let lastChorus = chorus.lastIndex(of: true), lastChorus == 0 || !chorus[lastChorus - 1] {
+            let vact = starts.map { i in mean((i..<(i + B)).map { bars[$0].vact }) }
+            for nbr in [lastChorus + 1, lastChorus - 1] where nbr >= 0 && nbr < nb && !chorus[nbr] && eng[nbr] >= 0.9 * level && vact[nbr] >= 0.5 {
+                chorus[nbr] = true
+                added = nbr
+                break
+            }
+        }
+        var first = sung.firstIndex { $0 >= 0.4 } ?? 0
+        if options.teaserGuard {
+            let sungEng = (0..<nb).filter { sung[$0] >= 0.4 }.map { eng[$0] }
+            let full = sungEng.isEmpty ? 0.0 : median(sungEng)
+            if let f = (0..<nb).first(where: { sung[$0] >= 0.4 && eng[$0] >= 0.25 * full }) { first = f }
+        }
+        var last = sung.lastIndex { $0 >= 0.4 } ?? (nb - 1)
+        if let added { last = max(last, added) }
         var L: [MashupLabel] = (0..<nb).map { k in
             k < first ? .intro : k > last ? .outro : chorus[k] ? .chorus : sung[k] >= 0.4 ? .verse : .breakdown
         }
@@ -485,14 +531,25 @@ nonisolated enum MashupPlanner {
             if following == .chorus && !isBridge && r.2 - r.1 >= 1 { L[r.2] = .pre }
         }
         let conf = (inferred ? 0.5 : min(1, Double(hook.count) / 4)) * (0.5 + 0.5 * (cruns.isEmpty ? 0 : 1))
+        if phaseOverride == nil, options.entryGuard, first < starts.count {
+            let lv = bars.map { $0.rms.sumOfSquares.squareRoot() }
+            let i = starts[first]
+            let peak = lv[i..<(i + B)].max() ?? 0
+            if lv[i] < 0.125 * peak {
+                let inBand = (i..<(i + B)).filter { j in lv[j] >= 0.5 * peak && (j + 1 >= lv.count || lv[j + 1] >= 0.5 * peak) }
+                if let e = inBand.first, e % B != phase {
+                    return sections(s, per: per, options: options, phaseOverride: e % B)
+                }
+            }
+        }
         return Sections(starts: starts, labels: L, sung: sung, first: first, last: last, confidence: conf, inferred: inferred)
     }
 
     /// mashup.analysed: the song's body blocks and labels.
-    static func shape(_ s: MashupSongAnalysis) throws -> MashupSongShape {
+    static func shape(_ s: MashupSongAnalysis, options: Options = Options()) throws -> MashupSongShape {
         guard !s.bars.isEmpty else { throw MashupPlannerError.emptyAnalysis(s.id) }
         let per = s.bpm > 135 ? 2 : 1
-        let sec = sections(s, per: per)
+        let sec = sections(s, per: per, options: options)
         guard !sec.starts.isEmpty else { throw MashupPlannerError.noSections(s.id) }
         let body = Array(stride(from: sec.first, to: min(sec.last + 2, sec.starts.count), by: 1))
         let labels = body.map { sec.labels[$0].isTreated ? sec.labels[$0] : .tail }
@@ -744,21 +801,50 @@ nonisolated enum MashupPlanner {
         return sqrt(s) / sqrt(Double(ta.mean.count - 1))
     }
 
+    /// Artist names from a file's tags, split on the usual joiners, lower-cased. Empty when the file has none.
+    static func artists(_ s: MashupSongAnalysis) -> Set<String> {
+        let raw = s.artist ?? ""
+        guard !raw.isEmpty,
+              let re = try? NSRegularExpression(pattern: #"\s*(?:/|,|;|&| feat\.? | ft\.? | featuring | with | x )\s*"#) else { return [] }
+        let ns = raw as NSString
+        var parts: [String] = [], at = 0
+        for m in re.matches(in: raw, range: NSRange(location: 0, length: ns.length)) {
+            parts.append(ns.substring(with: NSRange(location: at, length: m.range.location - at)))
+            at = m.range.location + m.range.length
+        }
+        parts.append(ns.substring(from: at))
+        return Set(parts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })
+    }
+
+    /// How the same-voice question was answered: the artist tags when both files have one, else the timbre
+    /// distance, else not at all.
+    enum VoiceBasis: Sendable, Equatable { case artist, timbre, unknown }
+
+    /// Two songs by a shared artist are the same voice; the timbre distance decides only when a tag is missing
+    /// (it does not separate singers). With neither, the check is skipped (not the same voice) and says so.
+    static func sameVoice(_ a: MashupSongAnalysis, _ b: MashupSongAnalysis, distance: Double?) -> (same: Bool, basis: VoiceBasis) {
+        let x = artists(a), y = artists(b)
+        if !x.isEmpty && !y.isEmpty { return (!x.isDisjoint(with: y), .artist) }
+        if let distance { return (distance < switchVoiceDistance, .timbre) }
+        return (false, .unknown)
+    }
+
     /// Rule 29: layer or switch, decided first and independent of who leads. Records trade places only when one
     /// voice cannot ride the other band: an untrusted beat grid, the same kind of voice, or tempos more than 11%
     /// from their meeting point.
     static func chooseStyle(_ a: MashupSongShape, _ b: MashupSongShape)
-        -> (style: MashupStyle, because: String?, stretch: Double, voiceDistance: Double?) {
+        -> (style: MashupStyle, because: String?, stretch: Double, voiceDistance: Double?, voiceBasis: VoiceBasis) {
         let ea = a.tempo, eb = b.tempo
         let stretch = sqrt(max(ea, eb) / min(ea, eb)) - 1
         let minGrid = min(a.song.gridConfidence, b.song.gridConfidence)
         let vd = minGrid < 0.9 ? nil : voiceDistance(a.song, b.song)
+        let voice = minGrid < 0.9 ? (same: false, basis: VoiceBasis.unknown) : sameVoice(a.song, b.song, distance: vd)
         let why: String?
         if minGrid < 0.9 { why = "grid" }
-        else if let vd, vd < switchVoiceDistance { why = "same voice" }
+        else if voice.same { why = "same voice" }
         else if stretch > maxStretch { why = "tempo" }
         else { why = nil }
-        return (why == nil ? .layer : .switchRecords, why, stretch, vd)
+        return (why == nil ? .layer : .switchRecords, why, stretch, vd, voice.basis)
     }
 
     /// Rule 30: which song carries the band; `swap` is true when `b` should lead. The reliable beat grid first
@@ -799,9 +885,12 @@ nonisolated enum MashupPlanner {
     /// move of at most 2 semitones puts them in the same home key, and that move's consonance over the planned
     /// turns is within 0.05 of the best, take it ("same key"). Otherwise the move maximising consonance minus
     /// 0.015 per semitone ("most consonant"). `fits` is ordered −2…+2.
-    static func chooseKeyMove(_ fits: [MashupKeyFit], leadKey: MashupKey?, guestKey: MashupKey?) -> (move: Int, because: String) {
+    static func chooseKeyMove(_ fits: [MashupKeyFit], leadKey: MashupKey?, guestKey: MashupKey?,
+                              leadMargin: Double? = nil, guestMargin: Double? = nil, tie: Double = keyTie) -> (move: Int, because: String) {
         let top = fits.map(\.consonance).max() ?? 0
-        if let ha = homePitchClass(leadKey), let hb = homePitchClass(guestKey), leadKey?.mode == guestKey?.mode {
+        // A key that barely beats its runner-up is no evidence for the same-key shortcut (a missing margin counts as sure).
+        let sure = (leadMargin ?? 1) >= keySure && (guestMargin ?? 1) >= keySure
+        if sure, let ha = homePitchClass(leadKey), let hb = homePitchClass(guestKey), leadKey?.mode == guestKey?.mode {
             let align = ((ha - hb + 6) % 12 + 12) % 12 - 6
             if abs(align) <= 2, let f = fits.first(where: { $0.move == align }), f.consonance >= top - 0.05 {
                 return (align, "same key")
@@ -810,6 +899,19 @@ nonisolated enum MashupPlanner {
         var best = fits[0]
         for f in fits.dropFirst() where f.consonance - 0.015 * Double(abs(f.move)) > best.consonance - 0.015 * Double(abs(best.move)) {
             best = f
+        }
+        // Tie-break: among moves within `tie` of the best, the one leaving the two keys nearest on the circle of
+        // fifths (only when both keys are sure), then the smaller move, then the one that lowers the lead.
+        func score(_ f: MashupKeyFit) -> Double { f.consonance - 0.015 * Double(abs(f.move)) }
+        let near = fits.filter { score($0) >= score(best) - tie }
+        if tie > 0 && near.count > 1 {
+            func fifths(_ r: Int) -> Int {
+                guard sure, let ha = homePitchClass(leadKey), let hb = homePitchClass(guestKey) else { return 0 }
+                let k = (((7 * (ha - hb - r)) % 12) + 12) % 12
+                return min(k, 12 - k)
+            }
+            let pick = near.map(\.move).min { (fifths($0), abs($0), -$0) < (fifths($1), abs($1), -$1) }!
+            if pick != best.move { return (pick, "most consonant (tie: nearer key)") }
         }
         return (best.move, "most consonant")
     }
@@ -827,15 +929,16 @@ nonisolated enum MashupPlanner {
     /// may sing, then the key over the turns that will actually be sung.
     static func autoSettings(_ a: MashupSongAnalysis, _ b: MashupSongAnalysis, options: Options = Options()) throws
         -> (settings: MashupAutoSettings, lead: MashupSongShape, guest: MashupSongShape) {
-        var A = try shape(a), B = try shape(b)
+        var A = try shape(a, options: options), B = try shape(b, options: options)
         // 1. Layer or switch (rule 29).
         let st = chooseStyle(A, B)
         // 2. Lead (rule 30). An ear note may override.
         let (swapLead, automaticBecause) = leadSwap(A, B, style: st.style)
         var leadBecause = automaticBecause
         let automaticLead = swapLead ? B.song.id : A.song.id
-        if swapLead { swap(&A, &B) }
-        if let o = options.leadOverride, o == B.song.id {
+        if swapLead && !options.firstPickedLeads { swap(&A, &B) }
+        if options.firstPickedLeads { leadBecause = "picked first" }
+        if !options.firstPickedLeads, let o = options.leadOverride, o == B.song.id {
             swap(&A, &B)
             leadBecause = "your note"
         }
@@ -860,7 +963,8 @@ nonisolated enum MashupPlanner {
             }
             return MashupKeyFit(move: rel, consonance: c / w, sour: sour / w)
         }
-        let (move, keyBecause) = chooseKeyMove(fits, leadKey: A.song.key, guestKey: B.song.key)
+        let (move, keyBecause) = chooseKeyMove(fits, leadKey: A.song.key, guestKey: B.song.key,
+                                                  leadMargin: A.song.keyMargin, guestMargin: B.song.keyMargin, tie: options.keyTie)
         let (leadSemis, guestSemis) = splitKeyMove(move)
         let chosen = fits.first { $0.move == move }!
         let minGrid = min(A.song.gridConfidence, B.song.gridConfidence)
@@ -876,6 +980,9 @@ nonisolated enum MashupPlanner {
         case "beat grid":
             leadReason = "\(A.song.id) has the more reliable beat grid (\(fmt(A.song.gridConfidence)) vs \(fmt(B.song.gridConfidence)))"
             leadConfidence = A.song.gridConfidence
+        case "picked first":
+            leadReason = "\(A.song.id) was picked first (the rules would pick \(automaticLead))"
+            leadConfidence = 1
         case "your note":
             leadReason = "your note picks \(A.song.id) (the rules would pick \(automaticLead))"
             leadConfidence = 1
@@ -891,11 +998,16 @@ nonisolated enum MashupPlanner {
         let styleReason: String
         switch st.because {
         case "grid": styleReason = "switch: a beat grid is untrusted (\(fmt(minGrid)) < 0.9), never sing over a band we can't lock to"
-        case "same voice": styleReason = "switch: the voices blur (timbre distance \(fmt(st.voiceDistance ?? 0)) < 0.5)"
+        case "same voice":
+            styleReason = st.voiceBasis == .artist
+                ? "switch: both songs carry the same artist tag, so the voices blur"
+                : "switch: the voices blur (timbre distance \(fmt(st.voiceDistance ?? 0)) < 0.5)"
         case "tempo": styleReason = "switch: the tempos are \(fmt(st.stretch * 100))% from their meeting point (> 11%)"
         default:
             styleReason = "layer: grids trusted, "
-                + (st.voiceDistance == nil ? "no timbre measured (same-voice check skipped)" : "voices distinct (timbre distance \(fmt(st.voiceDistance!)))")
+                + (st.voiceBasis == .artist ? "voices distinct (different artist tags)"
+                    : st.voiceDistance == nil ? "no artist tag or timbre measured (same-voice check skipped)"
+                    : "no artist tag; voices distinct (timbre distance \(fmt(st.voiceDistance!)))")
                 + ", tempos \(fmt(st.stretch * 100))% from their meeting point"
         }
         let tempoReason = tempoBecause == "lead's club tempo"
@@ -921,7 +1033,7 @@ nonisolated enum MashupPlanner {
             keyBecause: keyBecause, keyFit: chosen.consonance, keySour: chosen.sour, keyFits: fits,
             keyNote: MashupDecisionNote(reason: keyReason, confidence: keyConfidence),
             style: st.style, switchBecause: st.because,
-            styleNote: MashupDecisionNote(reason: styleReason, confidence: minGrid * (st.voiceDistance == nil && st.because == nil ? 0.5 : 1)),
+            styleNote: MashupDecisionNote(reason: styleReason, confidence: minGrid * (st.voiceBasis == .unknown && st.because == nil ? 0.5 : 1)),
             voiceDistance: st.voiceDistance, stretchNeeded: st.stretch, climaxDb: [climaxA, climaxB],
             chorusBlocks: [A.chorusBlocks, B.chorusBlocks], weakMatch: weak,
             aTurn: aTurn, chorusOnly: chorusOnly, guestStartBlock: guestStart)

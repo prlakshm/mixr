@@ -1,0 +1,385 @@
+{
+ "schema": 2,
+ "name": "cut-x-stupid",
+ "songs": [
+  "cut-to-the-feeling",
+  "olivia-stupid-song"
+ ],
+ "python": {
+  "style": "layer",
+  "plan": [
+   [
+    5,
+    [
+     5,
+     6,
+     7,
+     8
+    ]
+   ],
+   [
+    10,
+    [
+     14,
+     15,
+     16
+    ]
+   ],
+   [
+    14,
+    [
+     18,
+     19
+    ]
+   ],
+   [
+    20,
+    [
+     24,
+     25
+    ]
+   ]
+  ],
+  "semis": -2,
+  "lead_semis": 0,
+  "lead": "Cut To The Feeling",
+  "guest": "olivia-stupid-song",
+  "bpm": 124,
+  "bar": 1.935483870967742,
+  "rates": [
+   1.078,
+   0.969
+  ],
+  "guest_share": 0.478,
+  "sections": [
+   {
+    "label": "verse",
+    "start": 10,
+    "bars": 4
+   },
+   {
+    "label": "verse",
+    "start": 14,
+    "bars": 4
+   },
+   {
+    "label": "pre",
+    "start": 18,
+    "bars": 4
+   },
+   {
+    "label": "chorus",
+    "start": 22,
+    "bars": 4
+   },
+   {
+    "label": "chorus",
+    "start": 26,
+    "bars": 4
+   },
+   {
+    "label": "chorus",
+    "start": 30,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "drive",
+    "start": 34,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "drive",
+    "start": 38,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "drive",
+    "start": 42,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "pre",
+    "start": 46,
+    "bars": 4
+   },
+   {
+    "label": "chorus",
+    "start": 50,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "chorus",
+    "start": 54,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "chorus",
+    "start": 58,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "chorus",
+    "start": 62,
+    "bars": 4
+   },
+   {
+    "label": "drive",
+    "start": 66,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "drive",
+    "start": 70,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "pre",
+    "start": 74,
+    "bars": 4
+   },
+   {
+    "label": "final",
+    "start": 78,
+    "bars": 4
+   },
+   {
+    "label": "final",
+    "start": 82,
+    "bars": 4,
+    "layer": "guest"
+   },
+   {
+    "label": "final",
+    "start": 86,
+    "bars": 4,
+    "layer": "guest"
+   },
+   {
+    "label": "final",
+    "start": 90,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "final",
+    "start": 94,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "final",
+    "start": 98,
+    "bars": 4
+   }
+  ],
+  "clashes": [
+   {
+    "lead_block": 5,
+    "guest_block": 5,
+    "blocks": 4,
+    "consonance": 0.238,
+    "sour": 0.233
+   },
+   {
+    "lead_block": 10,
+    "guest_block": 14,
+    "blocks": 3,
+    "consonance": 0.254,
+    "sour": 0.186
+   },
+   {
+    "lead_block": 14,
+    "guest_block": 18,
+    "blocks": 2,
+    "consonance": 0.236,
+    "sour": 0.071
+   },
+   {
+    "lead_block": 20,
+    "guest_block": 24,
+    "blocks": 2,
+    "consonance": 0.252,
+    "sour": 0.172
+   },
+   {
+    "lead_block": 18,
+    "guest_block": 15,
+    "blocks": 2,
+    "consonance": 0.259,
+    "sour": 0.167,
+    "layer": true,
+    "lag_ms": 0
+   }
+  ],
+  "conf": [
+   0.5,
+   1.0
+  ],
+  "grid": [
+   0.999999999999998,
+   0.9999999999999953
+  ],
+  "guest_labels": [
+   "verse",
+   "verse",
+   "verse",
+   "verse",
+   "verse",
+   "pre",
+   "chorus",
+   "chorus",
+   "chorus",
+   "verse2",
+   "verse2",
+   "verse2",
+   "verse2",
+   "pre",
+   "chorus",
+   "chorus",
+   "chorus",
+   "bridge",
+   "chorus",
+   "chorus",
+   "break",
+   "verse2",
+   "verse2",
+   "pre",
+   "final",
+   "final"
+  ],
+  "approved_layout": false,
+  "report": {
+   "turns": [
+    {
+     "block": 5,
+     "blocks": [
+      5,
+      6,
+      7,
+      8
+     ],
+     "t_in": 57.63,
+     "t_out": 89.66,
+     "why": [
+      "line",
+      "line"
+     ],
+     "lag_ms": 0,
+     "phase_ms": null,
+     "phase_conf": null,
+     "gain_db": 3.1
+    },
+    {
+     "block": 10,
+     "blocks": [
+      14,
+      15,
+      16
+     ],
+     "t_in": 96.86,
+     "t_out": 118.55,
+     "why": [
+      "hook",
+      "line"
+     ],
+     "lag_ms": 0,
+     "phase_ms": null,
+     "phase_conf": null,
+     "gain_db": 0.3
+    },
+    {
+     "block": 14,
+     "blocks": [
+      18,
+      19
+     ],
+     "t_in": 127.4,
+     "t_out": 142.72,
+     "why": [
+      "line",
+      "line"
+     ],
+     "lag_ms": 0,
+     "phase_ms": null,
+     "phase_conf": null,
+     "gain_db": 1.9
+    },
+    {
+     "block": 20,
+     "blocks": [
+      24,
+      25
+     ],
+     "t_in": 173.77,
+     "t_out": 189.18,
+     "why": [
+      "line",
+      "line"
+     ],
+     "lag_ms": 0,
+     "phase_ms": null,
+     "phase_conf": null,
+     "gain_db": 0.1
+    }
+   ],
+   "teaser_bars": 3,
+   "zero_ms": -67,
+   "lead_rel_ms": 0,
+   "lead_phase_conf": 1.34,
+   "answers": [],
+   "peak": null,
+   "end_src": [
+    201.82,
+    205.73
+   ],
+   "ending": "play_out",
+   "voice_fades": false,
+   "last_word": 201.05
+  },
+  "auto": {
+   "key_fit": 0.245,
+   "key_sour": 0.18,
+   "climax_db": [
+    0.1,
+    4.2
+   ],
+   "chorus_blocks": [
+    13,
+    10
+   ],
+   "tempos": [
+    115.0,
+    128.0
+   ],
+   "stretch": 0.055,
+   "switch_because": null,
+   "lead_because": "picked first",
+   "tempo_because": "lead's club tempo",
+   "key_because": "same key",
+   "weak_match": [],
+   "a_turn": 1,
+   "chorus_only": true,
+   "early_layer": false,
+   "b_start": 5
+  },
+  "ending_measures": {
+   "final_block": 17,
+   "record_stop": null,
+   "in_front_after": null,
+   "t_cut": null,
+   "line_through": 203.02523391558572,
+   "last_voice": 203.03
+  }
+ },
+ "approved": null,
+ "approvedOnOtherAnalysis": false
+}
