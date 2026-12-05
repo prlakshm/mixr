@@ -107,8 +107,13 @@ struct PairFixture: Decodable {
     var approvedOnOtherAnalysis: Bool
 }
 
-func load<T: Decodable>(_ type: T.Type, _ file: String) throws -> T {
-    try JSONDecoder().decode(T.self, from: Data(contentsOf: fixtureDir.appendingPathComponent(file)))
+/// The phone-ready set (code free-stack, Spleeter stems, on-device-style analysis): run with the three section
+/// guards and `firstPickedLeads` on.
+let fixtureDir2 = URL(fileURLWithPath: ProcessInfo.processInfo.environment["MIXR_MASHUP_FIXTURES2"]
+                      ?? fixtureDir.deletingLastPathComponent().appendingPathComponent("MashupAuto2").path)
+
+func load<T: Decodable>(_ type: T.Type, _ file: String, in dir: URL? = nil) throws -> T {
+    try JSONDecoder().decode(T.self, from: Data(contentsOf: (dir ?? fixtureDir).appendingPathComponent(file)))
 }
 
 func refBlocks(_ p: RefPlan) -> [(Int, [Int])] {
@@ -273,13 +278,15 @@ do {
     check("fixtures load", false, "\(error)")
 }
 do {
-    let files = try FileManager.default.contentsOfDirectory(at: fixtureDir, includingPropertiesForKeys: nil)
-    var leaked: [String] = []
-    for f in files where f.pathExtension == "json" {
-        let text = try String(contentsOf: f, encoding: .utf8)
-        if text.contains("\"word\"") || text.contains("turn_text") || text.contains("\"text\"") { leaked.append(f.lastPathComponent) }
+    var leaked: [String] = [], scanned = 0
+    for dir in [fixtureDir, fixtureDir2] {
+        for f in try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) where f.pathExtension == "json" {
+            let text = try String(contentsOf: f, encoding: .utf8)
+            scanned += 1
+            if text.contains("\"word\"") || text.contains("turn_text") || text.contains("\"text\"") { leaked.append(f.lastPathComponent) }
+        }
     }
-    check("fixtures carry no lyric text", leaked.isEmpty, leaked.joined(separator: ", "))
+    check("fixtures carry no lyric text (both folders, \(scanned) files)", leaked.isEmpty && scanned >= 34, leaked.joined(separator: ", "))
 } catch {
     check("fixtures carry no lyric text", false, "\(error)")
 }
@@ -311,7 +318,10 @@ for p in pairs {
     guard let a = songs[p.songs[0]], let b = songs[p.songs[1]] else { continue }
     let plan: MashupPlan
     do {
-        plan = try MashupPlanner.plan(a, b, options: .init(leadOverride: earLead[p.name]))
+        // The MashupAuto1 fixtures were produced without the Dec 4 additions: guards and key tie-break off.
+        var o = MashupPlanner.Options.auto1
+        o.leadOverride = earLead[p.name]
+        plan = try MashupPlanner.plan(a, b, options: o)
     } catch {
         check("\(p.name): plans", false, "\(error)")
         continue
@@ -329,6 +339,46 @@ for p in pairs {
           [st.leadNote, st.tempoNote, st.keyNote, st.styleNote, plan.ending.note]
             .allSatisfy { !$0.reason.isEmpty && (0...1).contains($0.confidence) })
     if let ap = p.approved { closeness(p.name, plan, ap, otherAnalysis: p.approvedOnOtherAnalysis) }
+}
+
+// MARK: - 2b. Parity with the phone-ready set (MashupAuto2: free-stack, Spleeter stems, first-picked lead)
+
+var songs2: [String: MashupSongAnalysis] = [:]
+var pairs2: [PairFixture] = []
+do {
+    for name in pairNames {
+        let p = try load(PairFixture.self, "\(name).pair.json", in: fixtureDir2)
+        pairs2.append(p)
+        for id in p.songs where songs2[id] == nil { songs2[id] = try load(MashupSongAnalysis.self, "\(id).song.json", in: fixtureDir2) }
+    }
+    check("Auto2 fixtures load (\(pairs2.count) pairs, \(songs2.count) songs)", pairs2.count == 6 && songs2.count == 11)
+    // The analysis carries the measured fields the planner's new rules read.
+    check("Auto2 songs carry key margin, artist and title",
+          songs2.values.allSatisfy { $0.keyMargin != nil && $0.artist != nil && $0.title != nil },
+          "\(songs2.values.filter { $0.keyMargin == nil || $0.artist == nil || $0.title == nil }.map(\.id))")
+} catch {
+    check("Auto2 fixtures load", false, "\(error)")
+}
+for p in pairs2 {
+    guard let a = songs2[p.songs[0]], let b = songs2[p.songs[1]] else { continue }
+    let plan: MashupPlan
+    do {
+        // All three guards on (the default) and the first song picked leads, as the fixtures were produced.
+        var o = MashupPlanner.Options()
+        o.firstPickedLeads = true
+        plan = try MashupPlanner.plan(a, b, options: o)
+    } catch {
+        check("Auto2 \(p.name): plans", false, "\(error)")
+        continue
+    }
+    let st = plan.settings
+    info("Auto2 \(p.name): lead — \(st.leadNote.reason); style — \(st.styleNote.reason)")
+    info("Auto2 \(p.name): key — \(st.keyNote.reason)")
+    compare("Auto2 \(p.name)", plan, p.python)
+    check("Auto2 \(p.name): every decision carries a reason and a confidence",
+          [st.leadNote, st.tempoNote, st.keyNote, st.styleNote, plan.ending.note]
+            .allSatisfy { !$0.reason.isEmpty && (0...1).contains($0.confidence) })
+    check("Auto2 \(p.name): approved plan is null (hand-set plans do not line up)", p.approved == nil)
 }
 
 // MARK: - 3. Rule tests on synthetic, copyright-free fixtures
@@ -574,6 +624,175 @@ if let cut = songs["cut-to-the-feeling"], let stupid = songs["olivia-stupid-song
         check("Cut To The Feeling: transcript-only logic rings (the 'feeling' cut-off)", preFix.ending.mode == .ring, "got \(preFix.ending.mode.rawValue)")
     } catch {
         check("Cut To The Feeling plans", false, "\(error)")
+    }
+}
+
+
+// MARK: - 4. Rule tests for the Dec 4 additions (synthetic fixtures; each shows the previous behaviour differing)
+
+func edited(_ s: MashupSongAnalysis, _ f: (inout MashupSongAnalysis) -> Void) -> MashupSongAnalysis { var c = s; f(&c); return c }
+func setLevel(_ s: inout MashupSongAnalysis, bars r: Range<Int>, _ level: Double) {
+    for i in r { s.bars[i].rms = MashupStemLevels(vocals: level, drums: level, bass: level, other: level) }
+}
+func labelsOf(_ s: MashupSongAnalysis, _ o: MashupPlanner.Options) -> [String] {
+    MashupPlanner.sections(s, per: 1, options: o).labels.map(\.rawValue)
+}
+func guardsOnly(teaser: Bool = false, final: Bool = false, entry: Bool = false) -> MashupPlanner.Options {
+    var o = MashupPlanner.Options.auto1
+    o.teaserGuard = teaser; o.finalGuard = final; o.entryGuard = entry
+    return o
+}
+
+// 4a. Rule 1: the measured block phase, and the teaser, final and entry guards.
+do {
+    // Phase: hooks sit on block starts (phase 0); a measured phase of 2 moves every block by two bars.
+    let base = synthSong(id: "phase", pattern: "vvcvvcvc", hooks: true, timbre: 0)
+    let shifted = edited(base) { $0.phase = 2 }
+    let a = MashupPlanner.sections(base, per: 1, options: .auto1), b = MashupPlanner.sections(shifted, per: 1, options: .auto1)
+    check("phase: a measured block phase sets where the blocks start (2, 6, …); without one the first hook decides (0, 4, …)",
+          a.starts.first == 0 && b.starts.first == 2 && b.starts.allSatisfy { $0 % 4 == 2 }, "starts \(a.starts.prefix(3)) vs \(b.starts.prefix(3))")
+    // Teaser: the first sung block is 26 dB under the verses that follow; it is a teaser, not the start of the body.
+    let teaser = edited(synthSong(id: "teaser", pattern: "vvcvcvc", hooks: true, timbre: 0)) { setLevel(&$0, bars: 0..<4, 0.005) }
+    let tOn = try MashupPlanner.shape(teaser, options: guardsOnly(teaser: true)), tOff = try MashupPlanner.shape(teaser, options: guardsOnly())
+    check("teaser guard: a quiet sung teaser before the band comes in stays out of the body (body starts at block 1)",
+          tOn.body.first == 1 && labelsOf(teaser, guardsOnly(teaser: true)).first == "intro", "body from \(tOn.body.first ?? -1), labels \(labelsOf(teaser, guardsOnly(teaser: true)).prefix(3))")
+    check("teaser guard: auto1 opened the body on the teaser", tOff.body.first == 0, "body from \(tOff.body.first ?? -1)")
+    // A normal quiet first block (12 dB under) is not a teaser.
+    let soft = edited(synthSong(id: "soft", pattern: "vvcvcvc", hooks: true, timbre: 0)) { setLevel(&$0, bars: 0..<4, 0.025) }
+    let softBody = try MashupPlanner.shape(soft, options: guardsOnly(teaser: true)).body.first
+    check("teaser guard: a soft first block within 12 dB of the typical block is kept", softBody == 0, "body from \(softBody ?? -1)")
+    // Final: the last chorus is one block, the block before it sings at chorus level with a verse's harmony.
+    let lone = edited(synthSong(id: "final", pattern: "ccvvc", hooks: true, timbre: 0)) { setLevel(&$0, bars: 12..<16, 0.2) }
+    let fOn = labelsOf(lone, guardsOnly(final: true)), fOff = labelsOf(lone, guardsOnly())
+    check("final guard: a lone last chorus block and its loud, singing neighbour are the last chorus (final = blocks 3, 4)",
+          fOn.suffix(2) == ["final", "final"] && fOn.prefix(2) == ["chorus", "chorus"], "\(fOn)")
+    check("final guard: auto1 made the first chorus the climax and the lone block a tail", fOff.prefix(2) == ["final", "final"] && fOff.last == "tail", "\(fOff)")
+    // Entry: block 0's first two bars are near silent; the band enters on its third bar.
+    let entry = edited(synthSong(id: "entry", pattern: "vvcvcvc", hooks: true, timbre: 0)) { setLevel(&$0, bars: 0..<2, 0.001) }
+    let eOn = MashupPlanner.sections(entry, per: 1, options: guardsOnly(entry: true)), eOff = MashupPlanner.sections(entry, per: 1, options: guardsOnly())
+    check("entry guard: a first block that straddles the band's entry is re-aligned to the entry bar (blocks start at 2, 6, …)",
+          eOn.starts.first == 2 && eOn.starts.allSatisfy { $0 % 4 == 2 } && eOff.starts.first == 0, "starts \(eOn.starts.prefix(3)) vs auto1 \(eOff.starts.prefix(3))")
+    let steady = synthSong(id: "steady", pattern: "vvcvcvc", hooks: true, timbre: 0)
+    check("entry guard: a song whose first block is in from its first bar is left alone",
+          MashupPlanner.sections(steady, per: 1, options: guardsOnly(entry: true)).starts == MashupPlanner.sections(steady, per: 1, options: guardsOnly()).starts)
+    // As in Python the guard also checks a measured phase against the entry bar, once (no second re-alignment).
+    let m1 = MashupPlanner.sections(edited(entry) { $0.phase = 1 }, per: 1, options: guardsOnly(entry: true))
+    let m2 = MashupPlanner.sections(edited(entry) { $0.phase = 2 }, per: 1, options: guardsOnly(entry: true))
+    check("entry guard: a measured phase that is already the entry bar stays; a wrong one is corrected once",
+          m1.starts.first == 2 && m2.starts.first == 2, "starts \(m1.starts.prefix(2)) / \(m2.starts.prefix(2))")
+}
+
+// 4b. Rule 2: the same artist is the same voice; the timbre decides only when a tag is missing.
+do {
+    let far = synthSong(id: "far", pattern: "vvccvvcc", hooks: true, timbre: 0)      // timbre distance 5 from `near`: distinct
+    let farB = synthSong(id: "farB", pattern: "vvccvvcc", hooks: true, timbre: 5)
+    let same = synthSong(id: "same", pattern: "vvccvvcc", hooks: true, timbre: 0)    // distance 0: the timbre alone says "same voice"
+    func style(_ a: MashupSongAnalysis, _ b: MashupSongAnalysis) throws -> (style: MashupStyle, because: String?, stretch: Double, voiceDistance: Double?, voiceBasis: MashupPlanner.VoiceBasis) {
+        try MashupPlanner.chooseStyle(MashupPlanner.shape(a), MashupPlanner.shape(b))
+    }
+    let x1 = try style(edited(far) { $0.artist = "Ada Example" }, edited(farB) { $0.artist = "Ada Example" })
+    check("same voice: a shared artist tag switches although the timbre measure calls the voices distinct (distance \(f2(x1.voiceDistance ?? 0)))",
+          x1.style == .switchRecords && x1.because == "same voice" && x1.voiceBasis == .artist)
+    check("same voice: the previous rule (timbre only) layered them", (x1.voiceDistance ?? 0) >= MashupPlanner.switchVoiceDistance)
+    let x2 = try style(edited(far) { $0.artist = "Ada Example" }, edited(same) { $0.artist = "Ben Sample" })
+    check("same voice: different artist tags layer although the timbre measure says the voices blur (distance \(f2(x2.voiceDistance ?? 9)))",
+          x2.style == .layer && x2.voiceBasis == .artist && (x2.voiceDistance ?? 9) < MashupPlanner.switchVoiceDistance)
+    let x3 = try style(edited(far) { $0.artist = "Ada Example feat. Ben Sample" }, edited(farB) { $0.artist = "ben sample" })
+    check("same voice: artists split on the usual joiners and compare without case (feat. / & / x / ;)",
+          x3.style == .switchRecords && MashupPlanner.artists(edited(far) { $0.artist = "A & B x C; D / E, F ft. G with H" }) == ["a", "b", "c", "d", "e", "f", "g", "h"],
+          "\(MashupPlanner.artists(edited(far) { $0.artist = "A & B x C; D / E, F ft. G with H" }).sorted())")
+    let x4 = try style(edited(far) { $0.artist = "Ada Example" }, same), x5 = try style(far, farB)
+    check("same voice: with a tag missing on one song the timbre decides (blur → switch, distinct → layer)",
+          x4.style == .switchRecords && x4.voiceBasis == .timbre && x5.style == .layer && x5.voiceBasis == .timbre)
+    let none = edited(far) { $0.vocalTimbre = nil }, noneB = edited(farB) { $0.vocalTimbre = nil }
+    let x6 = try style(none, noneB)
+    let (settings, _, _) = try MashupPlanner.autoSettings(none, noneB)
+    check("same voice: no tag and no timbre → the check is skipped, says so, and lowers the style confidence",
+          x6.style == .layer && x6.voiceBasis == .unknown && settings.styleNote.reason.contains("same-voice check skipped") && settings.styleNote.confidence == 0.5,
+          settings.styleNote.reason)
+}
+
+// 4c. Rule 3: "same key" needs both keys sure (margin ≥ 0.03; a missing margin counts as sure).
+do {
+    func fits(_ c: [Double]) -> [MashupKeyFit] { (-2...2).map { MashupKeyFit(move: $0, consonance: c[$0 + 2], sour: 0.1) } }
+    let cMaj = MashupKey(pitchClass: 0, mode: "maj", confidence: 0.8), dMaj = MashupKey(pitchClass: 2, mode: "maj", confidence: 0.8)
+    let near = fits([0.27, 0.25, 0.30, 0.22, 0.20])
+    let sure = MashupPlanner.chooseKeyMove(near, leadKey: cMaj, guestKey: dMaj, leadMargin: 0.05, guestMargin: 0.03)
+    let unsure = MashupPlanner.chooseKeyMove(near, leadKey: cMaj, guestKey: dMaj, leadMargin: 0.05, guestMargin: 0.029)
+    let unsureLead = MashupPlanner.chooseKeyMove(near, leadKey: cMaj, guestKey: dMaj, leadMargin: 0.01, guestMargin: 0.2)
+    let missing = MashupPlanner.chooseKeyMove(near, leadKey: cMaj, guestKey: dMaj)
+    let before = MashupPlanner.chooseKeyMove(near, leadKey: cMaj, guestKey: dMaj)  // no margins existed: the shortcut always applied
+    check("key sure: margins of 0.03 and above keep the same-key shortcut", sure.move == -2 && sure.because == "same key", "\(sure.move) (\(sure.because))")
+    check("key sure: a margin under 0.03 on either song drops it for the most consonant move",
+          unsure.move == 0 && unsure.because == "most consonant" && unsureLead.move == 0 && unsureLead.because == "most consonant",
+          "guest \(unsure.move) (\(unsure.because)), lead \(unsureLead.move) (\(unsureLead.because))")
+    check("key sure: a missing margin counts as sure", missing.move == -2 && missing.because == "same key")
+    check("key sure: the previous rule applied the shortcut regardless of the margin", before.move == -2 && before.move != unsure.move)
+}
+
+// 4d. Rule 4: key tie-break.
+do {
+    func fits(_ c: [Double]) -> [MashupKeyFit] { (-2...2).map { MashupKeyFit(move: $0, consonance: c[$0 + 2], sour: 0.1) } }
+    let cMaj = MashupKey(pitchClass: 0, mode: "maj", confidence: 0.8), dMaj = MashupKey(pitchClass: 2, mode: "maj", confidence: 0.8)
+    let fSharp = MashupKey(pitchClass: 6, mode: "maj", confidence: 0.8)
+    // A tritone apart: −1 and +1 score alike to the fourth decimal (the Levitating x Blinding Lights case).
+    let tritone = fits([0.05, 0.2580, 0.05, 0.2575, 0.05])
+    let tied = MashupPlanner.chooseKeyMove(tritone, leadKey: cMaj, guestKey: fSharp, leadMargin: 0.1, guestMargin: 0.1)
+    let old = MashupPlanner.chooseKeyMove(tritone, leadKey: cMaj, guestKey: fSharp, leadMargin: 0.1, guestMargin: 0.1, tie: 0)
+    check("key tie: moves a tritone apart that score within 0.005 are a tie, settled on the positive move",
+          tied.move == 1 && tied.because == "most consonant (tie: nearer key)", "\(tied.move) (\(tied.because))")
+    check("key tie: the previous rule took whichever won on the fourth decimal (−1)", old.move == -1 && old.because == "most consonant", "\(old.move)")
+    // Circle of fifths: C major lead, D major guest. +1 leaves the keys 3 steps apart, −1 leaves them 5.
+    let fifths = fits([0.0, 0.2580, 0.0, 0.2540, 0.0])
+    let nearer = MashupPlanner.chooseKeyMove(fifths, leadKey: cMaj, guestKey: dMaj, leadMargin: 0.1, guestMargin: 0.1)
+    let nearerOld = MashupPlanner.chooseKeyMove(fifths, leadKey: cMaj, guestKey: dMaj, leadMargin: 0.1, guestMargin: 0.1, tie: 0)
+    check("key tie: the circle-of-fifths distance picks the move that leaves the keys nearer (+1: 3 steps, not −1: 5)",
+          nearer.move == 1 && nearerOld.move == -1, "\(nearer.move) vs previous \(nearerOld.move)")
+    // Not both sure: the fifths distance is not used; the smaller move, then the positive one decide.
+    let unsure = MashupPlanner.chooseKeyMove(fifths, leadKey: cMaj, guestKey: dMaj, leadMargin: 0.1, guestMargin: 0.01)
+    check("key tie: with an unsure key the circle of fifths is ignored and the positive move wins the tie", unsure.move == 1, "\(unsure.move)")
+    // Outside the tie nothing changes; a smaller move beats a bigger one inside it.
+    let clear = MashupPlanner.chooseKeyMove(fits([0.0, 0.30, 0.0, 0.25, 0.0]), leadKey: cMaj, guestKey: fSharp, leadMargin: 0.1, guestMargin: 0.1)
+    let small = MashupPlanner.chooseKeyMove(fits([0.2750, 0.0, 0.2700, 0.0, 0.0]), leadKey: cMaj, guestKey: fSharp, leadMargin: 0.1, guestMargin: 0.1)
+    check("key tie: a clear winner is untouched; inside a tie the smaller move beats the bigger one",
+          clear.move == -1 && clear.because == "most consonant" && small.move == 0, "\(clear.move), \(small.move) (\(small.because))")
+}
+
+// 4e. Rule 5: the first song picked leads.
+do {
+    let first = synthSong(id: "first", bpm: 120, grid: 0.80, pattern: "vvccvvcc", hooks: true, timbre: 0)
+    let second = synthSong(id: "second", bpm: 120, grid: 1.00, pattern: "vvccvvcc", hooks: true, timbre: 5)
+    let measured = try MashupPlanner.autoSettings(first, second).settings
+    var o = MashupPlanner.Options(); o.firstPickedLeads = true
+    let picked = try MashupPlanner.autoSettings(first, second, options: o).settings
+    check("picked first: the first song leads with that reason even though the second has the reliable beat grid",
+          picked.lead == "first" && picked.leadBecause == "picked first" && measured.lead == "second" && measured.leadBecause == "beat grid",
+          "picked \(picked.lead) (\(picked.leadBecause)); measured rule \(measured.lead) (\(measured.leadBecause))")
+    var note = o; note.leadOverride = "second"
+    let withNote = try MashupPlanner.autoSettings(first, second, options: note).settings
+    var noteOff = MashupPlanner.Options(); noteOff.leadOverride = "second"
+    let noteAlone = try MashupPlanner.autoSettings(first, second, options: noteOff).settings
+    check("picked first: bypasses the ear-note override (the note alone would lead with the second)",
+          withNote.lead == "first" && withNote.leadBecause == "picked first" && noteAlone.lead == "second",
+          "with both \(withNote.lead), note alone \(noteAlone.lead) (\(noteAlone.leadBecause))")
+    let swapped = try MashupPlanner.autoSettings(second, first, options: o).settings
+    check("picked first: off by default, and the swapped order leads with its own first song",
+          !MashupPlanner.Options().firstPickedLeads && swapped.lead == "second", "lead \(swapped.lead)")
+    check("picked first: the plan says why", picked.leadNote.reason.contains("picked first") && picked.leadNote.confidence == 1, picked.leadNote.reason)
+}
+
+// 4f. Rule 6: a song may have no transcript.
+do {
+    let a = edited(synthSong(id: "mute-a", pattern: "ivcvcvcc", hooks: true, timbre: 0)) { $0.wordTimes = []; $0.wordEndsLine = [] }
+    let b = edited(synthSong(id: "mute-b", pattern: "ivcvcvcc", hooks: true, timbre: 5)) { $0.wordTimes = []; $0.wordEndsLine = [] }
+    do {
+        let plan = try MashupPlanner.plan(a, b, options: .init(leadOverride: "mute-a"))
+        check("no transcript: both songs without words still plan (turns, handoffs, ending)",
+              !plan.turns.isEmpty && plan.turns.allSatisfy { $0.handoffIn.isFinite && $0.handoffOut.isFinite } && plan.ending.note.confidence >= 0,
+              "\(plan.turns.count) turns, ending \(plan.ending.mode.rawValue)")
+        check("no transcript: no line is read from words", MashupPlanner.lines(a, hooks: []).isEmpty && MashupPlanner.wordSpans(a).isEmpty)
+    } catch {
+        check("no transcript: both songs without words still plan", false, "\(error)")
     }
 }
 

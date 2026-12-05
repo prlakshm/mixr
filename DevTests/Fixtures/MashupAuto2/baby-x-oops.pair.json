@@ -1,0 +1,245 @@
+{
+ "schema": 2,
+ "name": "baby-x-oops",
+ "songs": [
+  "britney-baby-one-more-time",
+  "britney-oops-i-did-it-again"
+ ],
+ "python": {
+  "style": "switch",
+  "plan": [
+   [
+    10,
+    [
+     0,
+     1,
+     2,
+     3
+    ]
+   ]
+  ],
+  "semis": -1,
+  "lead_semis": 0,
+  "lead": "britney-baby-one-more-time",
+  "guest": "britney-oops-i-did-it-again",
+  "bpm": 100,
+  "bar": 2.4,
+  "rates": [
+   1.076,
+   1.052
+  ],
+  "guest_share": 0.211,
+  "sections": [
+   {
+    "label": "verse",
+    "start": 10,
+    "bars": 4
+   },
+   {
+    "label": "chorus",
+    "start": 14,
+    "bars": 4
+   },
+   {
+    "label": "chorus",
+    "start": 18,
+    "bars": 4
+   },
+   {
+    "label": "chorus",
+    "start": 22,
+    "bars": 4
+   },
+   {
+    "label": "chorus",
+    "start": 26,
+    "bars": 4
+   },
+   {
+    "label": "chorus",
+    "start": 30,
+    "bars": 4
+   },
+   {
+    "label": "chorus",
+    "start": 34,
+    "bars": 4
+   },
+   {
+    "label": "chorus",
+    "start": 38,
+    "bars": 4
+   },
+   {
+    "label": "chorus",
+    "start": 42,
+    "bars": 4
+   },
+   {
+    "label": "chorus",
+    "start": 46,
+    "bars": 4
+   },
+   {
+    "label": "chorus",
+    "start": 50,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "verse2",
+    "start": 54,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "verse2",
+    "start": 58,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "verse2",
+    "start": 62,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "pre",
+    "start": 66,
+    "bars": 4
+   },
+   {
+    "label": "final",
+    "start": 70,
+    "bars": 4
+   },
+   {
+    "label": "final",
+    "start": 74,
+    "bars": 4
+   },
+   {
+    "label": "final",
+    "start": 78,
+    "bars": 4
+   },
+   {
+    "label": "verse2",
+    "start": 82,
+    "bars": 4
+   }
+  ],
+  "clashes": [
+   {
+    "lead_block": 10,
+    "guest_block": 0,
+    "blocks": 4,
+    "consonance": 0.234,
+    "sour": 0.162
+   }
+  ],
+  "conf": [
+   1.0,
+   0.5
+  ],
+  "grid": [
+   0.9999999999999968,
+   0.9999999999999966
+  ],
+  "guest_labels": [
+   "verse",
+   "verse",
+   "pre",
+   "chorus",
+   "chorus",
+   "verse2",
+   "verse2",
+   "pre",
+   "chorus",
+   "chorus",
+   "bridge",
+   "bridge",
+   "bridge",
+   "bridge",
+   "bridge",
+   "final",
+   "final",
+   "final",
+   "bridge"
+  ],
+  "approved_layout": false,
+  "report": {
+   "turns": [
+    {
+     "block": 10,
+     "blocks": [
+      0,
+      1,
+      2,
+      3
+     ],
+     "t_in": 122.22,
+     "t_out": 158.42,
+     "why": [
+      "hook",
+      "line"
+     ],
+     "lag_ms": 7,
+     "phase_ms": 7,
+     "phase_conf": null,
+     "gain_db": 1.6
+    }
+   ],
+   "teaser_bars": 3,
+   "zero_ms": -51,
+   "lead_rel_ms": 0,
+   "lead_phase_conf": 1.14,
+   "answers": [],
+   "peak": null,
+   "end_src": [
+    205.21,
+    211.08
+   ],
+   "ending": "play_out",
+   "voice_fades": false,
+   "last_word": 211.86
+  },
+  "auto": {
+   "key_fit": 0.234,
+   "key_sour": 0.162,
+   "climax_db": [
+    1.4,
+    1.2
+   ],
+   "chorus_blocks": [
+    13,
+    7
+   ],
+   "tempos": [
+    93.0,
+    95.0
+   ],
+   "stretch": 0.011,
+   "switch_because": "same voice",
+   "lead_because": "picked first",
+   "tempo_because": "lead's club tempo",
+   "key_because": "same key",
+   "weak_match": [],
+   "a_turn": 2,
+   "chorus_only": false,
+   "early_layer": false,
+   "b_start": null
+  },
+  "ending_measures": {
+   "final_block": 15,
+   "record_stop": null,
+   "in_front_after": null,
+   "t_cut": null,
+   "line_through": 208.34,
+   "last_voice": 208.34
+  }
+ },
+ "approved": null,
+ "approvedOnOtherAnalysis": false
+}

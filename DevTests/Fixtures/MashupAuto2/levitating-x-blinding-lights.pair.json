@@ -1,0 +1,360 @@
+{
+ "schema": 2,
+ "name": "levitating-x-blinding-lights",
+ "songs": [
+  "levitating",
+  "blinding-lights"
+ ],
+ "python": {
+  "style": "layer",
+  "plan": [
+   [
+    4,
+    [
+     1,
+     2,
+     3,
+     4
+    ]
+   ],
+   [
+    9,
+    [
+     5,
+     6,
+     7,
+     8
+    ]
+   ],
+   [
+    14,
+    [
+     9,
+     10
+    ]
+   ],
+   [
+    20,
+    [
+     2
+    ]
+   ]
+  ],
+  "semis": 0,
+  "lead_semis": -1,
+  "lead": "Levitating",
+  "guest": "Blinding Lights",
+  "bpm": 94,
+  "bar": 2.5531914893617023,
+  "rates": [
+   0.913,
+   1.099
+  ],
+  "guest_share": 0.5,
+  "sections": [
+   {
+    "label": "verse",
+    "start": 10,
+    "bars": 4
+   },
+   {
+    "label": "verse",
+    "start": 14,
+    "bars": 4
+   },
+   {
+    "label": "pre",
+    "start": 18,
+    "bars": 4
+   },
+   {
+    "label": "chorus",
+    "start": 22,
+    "bars": 4
+   },
+   {
+    "label": "chorus",
+    "start": 26,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "drive",
+    "start": 30,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "drive",
+    "start": 34,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "drive",
+    "start": 38,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "verse2",
+    "start": 42,
+    "bars": 4
+   },
+   {
+    "label": "drive",
+    "start": 46,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "chorus",
+    "start": 50,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "chorus",
+    "start": 54,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "chorus",
+    "start": 58,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "chorus",
+    "start": 62,
+    "bars": 4
+   },
+   {
+    "label": "chorus",
+    "start": 66,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "drive",
+    "start": 70,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "verse2",
+    "start": 74,
+    "bars": 4
+   },
+   {
+    "label": "verse2",
+    "start": 78,
+    "bars": 4
+   },
+   {
+    "label": "pre",
+    "start": 82,
+    "bars": 4
+   },
+   {
+    "label": "final",
+    "start": 86,
+    "bars": 4
+   },
+   {
+    "label": "final",
+    "start": 90,
+    "bars": 4,
+    "singer": "guest"
+   },
+   {
+    "label": "verse2",
+    "start": 94,
+    "bars": 4
+   }
+  ],
+  "clashes": [
+   {
+    "lead_block": 4,
+    "guest_block": 1,
+    "blocks": 4,
+    "consonance": 0.271,
+    "sour": 0.201
+   },
+   {
+    "lead_block": 9,
+    "guest_block": 5,
+    "blocks": 4,
+    "consonance": 0.247,
+    "sour": 0.152
+   },
+   {
+    "lead_block": 14,
+    "guest_block": 9,
+    "blocks": 2,
+    "consonance": 0.242,
+    "sour": 0.095
+   },
+   {
+    "lead_block": 20,
+    "guest_block": 2,
+    "blocks": 1,
+    "consonance": 0.285,
+    "sour": 0.14
+   }
+  ],
+  "conf": [
+   0.5,
+   0.5
+  ],
+  "grid": [
+   0.999999999999998,
+   0.9999999999999944
+  ],
+  "guest_labels": [
+   "verse",
+   "pre",
+   "chorus",
+   "chorus",
+   "chorus",
+   "verse2",
+   "verse2",
+   "pre",
+   "final",
+   "final",
+   "final",
+   "bridge",
+   "bridge",
+   "tail"
+  ],
+  "approved_layout": false,
+  "report": {
+   "turns": [
+    {
+     "block": 4,
+     "blocks": [
+      1,
+      2,
+      3,
+      4
+     ],
+     "t_in": 66.88,
+     "t_out": 108.72,
+     "why": [
+      "line",
+      "line"
+     ],
+     "lag_ms": 0,
+     "phase_ms": null,
+     "phase_conf": null,
+     "gain_db": 4.0
+    },
+    {
+     "block": 9,
+     "blocks": [
+      5,
+      6,
+      7,
+      8
+     ],
+     "t_in": 119.36,
+     "t_out": 158.29,
+     "why": [
+      "line",
+      "line"
+     ],
+     "lag_ms": 0,
+     "phase_ms": null,
+     "phase_conf": null,
+     "gain_db": 4.9
+    },
+    {
+     "block": 14,
+     "blocks": [
+      9,
+      10
+     ],
+     "t_in": 165.95,
+     "t_out": 189.57,
+     "why": [
+      "pause",
+      "line"
+     ],
+     "lag_ms": 0,
+     "phase_ms": null,
+     "phase_conf": null,
+     "gain_db": 5.3
+    },
+    {
+     "block": 20,
+     "blocks": [
+      2
+     ],
+     "t_in": 227.23,
+     "t_out": 239.67,
+     "why": [
+      "pause",
+      "line"
+     ],
+     "lag_ms": 0,
+     "phase_ms": null,
+     "phase_conf": null,
+     "gain_db": 5.3
+    }
+   ],
+   "teaser_bars": 0,
+   "zero_ms": -49,
+   "lead_rel_ms": 0,
+   "lead_phase_conf": 1.1,
+   "answers": [],
+   "peak": null,
+   "end_src": [
+    205.6,
+    230.12
+   ],
+   "ending": "stop",
+   "voice_fades": false,
+   "last_word": 245.28
+  },
+  "auto": {
+   "key_fit": 0.258,
+   "key_sour": 0.158,
+   "climax_db": [
+    0.8,
+    -0.3
+   ],
+   "chorus_blocks": [
+    9,
+    6
+   ],
+   "tempos": [
+    103.0,
+    85.5
+   ],
+   "stretch": 0.097,
+   "switch_because": null,
+   "lead_because": "picked first",
+   "tempo_because": "meet in the middle",
+   "key_because": "most consonant (tie: nearer key)",
+   "weak_match": [],
+   "a_turn": 1,
+   "chorus_only": false,
+   "early_layer": false,
+   "b_start": 1
+  },
+  "ending_measures": {
+   "final_block": 19,
+   "record_stop": [
+    201.64208367822692,
+    202.64208367822692
+   ],
+   "in_front_after": 0.9400000000000001,
+   "t_cut": 246.4196084824632,
+   "line_through": 205.75387813195417,
+   "last_voice": 225.89000000000001
+  }
+ },
+ "approved": null,
+ "approvedOnOtherAnalysis": false
+}
