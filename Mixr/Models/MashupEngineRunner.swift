@@ -398,12 +398,16 @@ nonisolated enum MashupEngineRunner {
                 if let given = song.barStarts { return given }
                 return try stages.barStarts(song.audioFile, session.isCancelled)
             }
-            analysis = try session.timed(.analyze, index) {
+            let computed = try session.timed(.analyze, index) {
                 // The four whole stems live only inside this call.
                 let input = try loadForAnalysis(stemsDirectory, id: song.key, title: song.title, artist: song.artist, barStarts: bars, words: song.words)
                 return try stages.analyze(input)
             }
-            try JSONEncoder().encode(analysis).write(to: analysisURL)
+            // Plan from the analysis as the file holds it, so a first run and a cached run plan from the same numbers
+            // (a value read back from JSON can differ from the computed one in its last bits).
+            let stored = try JSONEncoder().encode(computed)
+            try stored.write(to: analysisURL)
+            analysis = try JSONDecoder().decode(MashupSongAnalysis.self, from: stored)
             try JSONEncoder().encode(Manifest(source: sourcePrint, analysis: analysisPrint)).write(to: manifestURL)
         }
         return PreparedSong(analysis: analysis, source: try MashupStemSource.files(in: stemsDirectory))

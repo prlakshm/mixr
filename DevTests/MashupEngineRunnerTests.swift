@@ -399,7 +399,7 @@ if want("cache") {
     }
     let distance = planDistance(first.plan, second.plan)
     info("largest numeric difference between those two plans: \(distance)")
-    check("cache: the second run's mix equals the first's sample for sample and its plan is the same to 1e-9 (an analysis read back from JSON)", sameMix && distance < 1e-9, "mix \(sameMix), plan distance \(distance)")
+    check("cache: the second run's plan and mix equal the first's exactly (both plan from the analysis as stored)", sameMix && samePlan, "mix \(sameMix), plan \(samePlan), plan distance \(distance)")
     let third = try MashupEngineRunner.runBlocking(try request("cache2b", options: baseOptions, work: work), stages: fixtureStages(Counter()))
     let thirdMix = try MashupWAV.read(third.mixURL).channels
     check("cache: a third run (analysis read back again) plans exactly as the second did", planJSON(third.plan) == planJSON(second.plan) && bitIdentical(thirdMix, firstMix))
