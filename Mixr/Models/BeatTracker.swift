@@ -1,18 +1,18 @@
 import CoreML
 import Foundation
 
-struct BeatTrackerResult {
+nonisolated struct BeatTrackerResult {
     var beats: [Double]
     var downbeats: [Double]
     var grid: BarGrid
 }
 
-enum BeatTrackerError: Error { case modelMissing, badOutput(String) }
+nonisolated enum BeatTrackerError: Error { case modelMissing, badOutput(String) }
 
 /// Beats, downbeats and a constant-tempo bar grid from PCM, with the beat_this network (final0, MIT)
 /// converted to Core ML. Everything around the network is Swift: resampling, log-mel, 1500-frame
 /// chunking with a 6-frame border, peak picking and the bar-grid fit. No network access.
-final class BeatTracker {
+nonisolated final class BeatTracker {
     static let chunkFrames = 1500
     static let borderFrames = 6
     static let modelName = "BeatThis-w8"

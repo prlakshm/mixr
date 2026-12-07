@@ -1,7 +1,7 @@
 import Foundation
 
 /// A constant-tempo bar grid fitted through the tracker's downbeats (the engine's `analyze.regrid`).
-struct BarGrid: Equatable {
+nonisolated struct BarGrid: Equatable {
     /// Bar start times in seconds. The fitted grid when `accepted`, otherwise the tracker's own downbeats.
     var bars: [Double]
     /// Fitted bar length in seconds (the median downbeat spacing when the fit was not accepted).
@@ -15,7 +15,7 @@ struct BarGrid: Equatable {
     var firstBar: Double { bars.first ?? 0 }
 }
 
-enum BeatTrackerGrid {
+nonisolated enum BeatTrackerGrid {
     /// Port of `regrid` in portfolio-engine/work/free-stack/analyze.py, step for step.
     static func fit(downbeats d: [Double]) -> BarGrid {
         func median(_ v: [Double]) -> Double {
@@ -86,7 +86,7 @@ enum BeatTrackerGrid {
 }
 
 /// Peak picking of beat_this's "minimal" postprocessor on 50 fps logits.
-enum BeatTrackerPeaks {
+nonisolated enum BeatTrackerPeaks {
     static let fps = 50.0
 
     static func pick(beat: [Float], downbeat: [Float]) -> (beats: [Double], downbeats: [Double]) {
