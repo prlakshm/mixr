@@ -108,23 +108,76 @@ nonisolated struct MashupClipPlacement: Codable, Sendable, Equatable {
     var gain: Double
 }
 
+/// Where the renderer reads a song's stems from. It asks for the stretch it needs at the moment (a range of one
+/// stem), so a source backed by a file never holds a whole record in memory; `MashupStems` is the in-memory one.
+nonisolated struct MashupStemSource: Sendable {
+    /// The length of a stem, in frames.
+    var frames: @Sendable (MashupStem) -> Int
+    /// Two channels (mono is doubled) of `stem` over the range, which is clamped to the stem.
+    var read: @Sendable (MashupStem, Range<Int>) throws -> [[Float]]
+    /// The same range as `read`, in buffers the system takes back the moment they are released (optional: a file-backed
+    /// source gives one, and the stretches it feeds to the stretcher then never sit in the allocator's cache).
+    var readBuffers: (@Sendable (MashupStem, Range<Int>) throws -> [MashupBuffer])?
+
+    init(frames: @escaping @Sendable (MashupStem) -> Int, read: @escaping @Sendable (MashupStem, Range<Int>) throws -> [[Float]],
+         readBuffers: (@Sendable (MashupStem, Range<Int>) throws -> [MashupBuffer])? = nil) {
+        self.frames = frames
+        self.read = read
+        self.readBuffers = readBuffers
+    }
+
+    /// A stretch of one stem, stretched: through buffers when the source has them.
+    func stretched(_ stem: MashupStem, _ range: Range<Int>, factor: Double, semitones: Double, settings: MashupStretcher.Settings) throws -> [[Float]] {
+        if let readBuffers {
+            let buffers = try readBuffers(stem, range)
+            let frames = buffers.map(\.count).min() ?? 0
+            return try withExtendedLifetime(buffers) {
+                try MashupStretcher.timeStretch(pointers: buffers.map { UnsafePointer($0.samples.baseAddress) }, frames: frames,
+                                                sampleRate: MashupDSP.sampleRate, stretchFactor: factor, semitones: semitones,
+                                                stem: stem, settings: settings).channels
+            }
+        }
+        return try MashupStretcher.timeStretch(try read(stem, range), sampleRate: MashupDSP.sampleRate, stretchFactor: factor,
+                                               semitones: semitones, stem: stem, settings: settings).channels
+    }
+
+    /// The stems already in memory.
+    init(_ stems: MashupStems) {
+        frames = { stems[$0].first?.count ?? 0 }
+        read = { stem, range in
+            let audio = stems[stem]
+            let total = audio.map(\.count).min() ?? 0
+            let r = range.clamped(to: 0..<total)
+            return audio.map { Array($0[r]) }
+        }
+    }
+
+    /// The record's length is its vocal stem's (the engine's `len(s.audio["vocals"])`).
+    var recordFrames: Int { frames(.vocals) }
+}
+
 nonisolated struct MashupRenderInput: Sendable {
     var plan: MashupPlan
     var lead: MashupSongAnalysis
     var guest: MashupSongAnalysis
-    var leadStems: MashupStems
-    var guestStems: MashupStems
+    var leadSource: MashupStemSource
+    var guestSource: MashupStemSource
     /// The riser sound effect that runs up to the final chorus (the app's Resources/SFX/riser.wav: mono or stereo
     /// Float32 at 44.1 kHz). nil renders without one.
     var riser: [[Float]]?
 
     init(plan: MashupPlan, lead: MashupSongAnalysis, guest: MashupSongAnalysis, leadStems: MashupStems, guestStems: MashupStems,
          riser: [[Float]]? = nil) {
+        self.init(plan: plan, lead: lead, guest: guest, leadSource: MashupStemSource(leadStems), guestSource: MashupStemSource(guestStems), riser: riser)
+    }
+
+    init(plan: MashupPlan, lead: MashupSongAnalysis, guest: MashupSongAnalysis, leadSource: MashupStemSource, guestSource: MashupStemSource,
+         riser: [[Float]]? = nil) {
         self.plan = plan
         self.lead = lead
         self.guest = guest
-        self.leadStems = leadStems
-        self.guestStems = guestStems
+        self.leadSource = leadSource
+        self.guestSource = guestSource
         self.riser = riser
     }
 }
@@ -357,6 +410,14 @@ nonisolated enum MashupRenderer {
         /// The prototype's by default, so the renders approved by ear do not change: the other two change the
         /// first downbeat of every mashup, and the owner decides by ear. The tests measure all three.
         var entrance: Entrance = .twoFades
+        /// Keep the diagnostic taps (the two voices, the two drum parts and the programmed kick, each as mixed and
+        /// before the master) in the result. The tests and the quality gate read them; they cost four to five
+        /// buffers the length of the song, so a render that only wants the mix turns them off. The mix does not
+        /// depend on it.
+        var keepTaps = true
+        /// How many of the master's loudness steps are tried at once when `parallel` (the choice does not depend on
+        /// it). Each costs a few buffers the length of the song.
+        var masterStepsAtOnce = 1
 
         init() {}
     }
@@ -433,21 +494,30 @@ nonisolated enum MashupRenderer {
     /// engine.clip: `bars` source bars from bar `i`, rendered to exactly `seconds`. The stretcher sees half a second
     /// of the record on each side, so the clip's own edges are clean. `leadIn` keeps that many samples of the run-in
     /// in front of the clip (the record just before bar `i`, from the same stretch; zeros where the record has none).
-    static func clip(_ song: MashupSongAnalysis, _ stems: MashupStems, _ stem: MashupStem, bar i: Int, bars: Int,
+    static func clip(_ song: MashupSongAnalysis, _ source: MashupStemSource, _ stem: MashupStem, bar i: Int, bars: Int,
                      seconds target: Double, semitones: Double, settings: MashupStretcher.Settings, leadIn: Int = 0) throws -> [[Float]] {
         let a = song.t(i), b = song.t(i + bars)
         let pad = clipRunInSeconds
-        let audio = stems[stem]
-        let total = audio[0].count
+        let total = source.frames(stem)
         let sa = Int(max(a - pad, 0) * sampleRate), sb = Int(b * sampleRate + pad * sampleRate)
         let lo = min(sa, total), hi = min(max(sb, lo), total)
         let want = Int((target * sampleRate).rounded(.toNearestOrEven))
         guard hi > lo, want > 0, b > a else { return zeros(want + leadIn) }
         let rate = (b - a) / target
-        let y = try MashupStretcher.timeStretch(audio, frames: lo..<hi, sampleRate: sampleRate, stretchFactor: rate,
-                                                semitones: semitones, stem: stem, settings: settings).channels
+        // The stretch is read, stretched and let go before anything else is built from it.
+        var y = try source.stretched(stem, lo..<hi, factor: rate, semitones: semitones, settings: settings)
         let start = Int((a - Double(sa) / sampleRate) / rate * sampleRate)
         let keep = min(max(leadIn, 0), start)
+        if leadIn == 0 {
+            // Trim the run-in off the front and fit the length, in place: the clip is `want` samples of the stretch
+            // from `start`, silence where the stretch ran out.
+            for c in y.indices {
+                if y[c].count - start <= 0 { y[c] = [Float](repeating: 0, count: want); continue }
+                if start > 0 { y[c].removeFirst(start) }
+                if y[c].count > want { y[c].removeLast(y[c].count - want) } else if y[c].count < want { y[c].append(contentsOf: repeatElement(0, count: want - y[c].count)) }
+            }
+            return y
+        }
         return y.map { ch in
             var out = [Float](repeating: 0, count: want + leadIn)
             let n = min(want, ch.count - start)
@@ -466,16 +536,17 @@ nonisolated enum MashupRenderer {
 
     /// shape.stretch: the record from `t0` to `t1` seconds at the shared tempo (`rate` source seconds per output
     /// second).
-    static func span(_ stems: MashupStems, _ stem: MashupStem, from t0: Double, to t1: Double, rate: Double,
+    static func span(_ source: MashupStemSource, _ stem: MashupStem, from t0: Double, to t1: Double, rate: Double,
                      semitones: Double, settings: MashupStretcher.Settings) throws -> [[Float]] {
-        let audio = stems[stem]
-        let total = audio[0].count
+        let total = source.frames(stem)
         let a0 = min(Int(max(t0 - 0.5, 0) * sampleRate), total), b0 = min(max(Int(t1 * sampleRate), 0), total)
         guard b0 > a0 else { return zeros(0) }
-        let y = try MashupStretcher.timeStretch(audio, frames: a0..<b0, sampleRate: sampleRate, stretchFactor: rate,
-                                                semitones: semitones, stem: stem, settings: settings).channels
+        var y = try source.stretched(stem, a0..<b0, factor: rate, semitones: semitones, settings: settings)
         let start = Int((t0 - Double(a0) / sampleRate) / rate * sampleRate)
-        return y.map { start < $0.count ? Array($0[start...]) : [] }
+        for c in y.indices {
+            if start < y[c].count { if start > 0 { y[c].removeFirst(start) } } else { y[c] = [] }
+        }
+        return y
     }
 
     // MARK: The intro's loop window (engine.inst_windows / fullsong.full_window)
@@ -509,19 +580,22 @@ nonisolated enum MashupRenderer {
 
     /// The first steady instrumental window with no bar that is mostly silent drums (more than 60 % of its 50 ms
     /// frames under −55 dB), measured on the drum stem. nil when the song has no steady window.
-    static func introWindow(_ s: MashupSongAnalysis, _ stems: MashupStems, per: Int, bars n: Int = 8) -> Int? {
+    static func introWindow(_ s: MashupSongAnalysis, _ source: MashupStemSource, per: Int, bars n: Int = 8) -> Int? {
         let windows = instrumentalWindows(s, per: per, bars: n)
-        let drums = MashupDSP.mono(stems.drums)
+        let total = source.frames(.drums)
         func worst(_ i: Int) -> Double {
             var out = 0.0
             for b in 0..<(n * per) {
-                let a = min(Int(s.t(i + b) * sampleRate), drums.count), e = min(Int(s.t(i + b + 1) * sampleRate), drums.count)
+                let a = min(Int(s.t(i + b) * sampleRate), total), e = min(Int(s.t(i + b + 1) * sampleRate), total)
                 let frames = max(e - a, 0) / 2205
                 guard frames > 0 else { continue }  // numpy's mean of nothing is NaN, which never beats `out`
+                // Only this bar of the drum stem is read.
+                let drums = MashupDSP.mono((try? source.read(.drums, a..<(a + frames * 2205))) ?? [])
+                guard drums.count == frames * 2205 else { continue }
                 var quiet = 0
                 for f in 0..<frames {
                     var sum = 0.0
-                    for j in (a + f * 2205)..<(a + (f + 1) * 2205) { sum += Double(drums[j]) * Double(drums[j]) }
+                    for j in (f * 2205)..<((f + 1) * 2205) { sum += Double(drums[j]) * Double(drums[j]) }
                     if 20 * log10((sum / 2205).squareRoot() + 1e-9) < -55 { quiet += 1 }
                 }
                 out = max(out, Double(quiet) / Double(frames))
@@ -537,36 +611,57 @@ nonisolated enum MashupRenderer {
     /// mashup.tap). A class so the big buffers are never copied.
     private final class Mix {
         let frames: Int
-        var bus: [[[Float]]]
-        var voiceA: [Float]
-        var voiceB: [Float]
-        var drumsA: [Float]
-        /// The guest's drums: only kept when whole records trade places (empty otherwise).
-        var drumsB: [Float]
+        /// The buses in `MashupBus` order, each made when something is first added to it (a bus that is never used
+        /// costs nothing, and the master reads it as silence). Stereo, except the beat bus, which only ever carries
+        /// the programmed kick, the same on both sides: it is stored once.
+        var bus: [[MashupBuffer]] = [[], [], [], [], []]
+        /// The two voices (always kept until the end of the mix: the ending is found on them) and the two drum
+        /// parts (the lead's is needed by a switch, which measures the guest's against it).
+        var voiceA = MashupBuffer.empty
+        var voiceB = MashupBuffer.empty
+        var drumsA = MashupBuffer.empty
+        /// The guest's drums: only kept when whole records trade places.
+        var drumsB = MashupBuffer.empty
         var hasGuestVoice = false
         var automation: [MashupAutomationEntry] = []
         var placements: [MashupClipPlacement] = []
+        let keepsDrumsA: Bool, keepsDrumsB: Bool
 
         enum Tap { case voiceA, voiceB, drumsA, drumsB }
 
-        init(frames: Int, guestDrums: Bool) {
+        /// When the lead's drums are only kept for a switch to measure against (no tap is wanted), the stretches of the
+        /// timeline where they are read; nothing else of them is written. nil: all of them are kept.
+        var drumsAWindows: [Range<Int>]? = nil
+
+        /// `keepsDrumsA`: the lead's drums are needed (a switch measures the guest's against them, or the caller wants the tap).
+        init(frames: Int, keepsDrumsA: Bool, keepsDrumsB: Bool) {
             self.frames = frames
-            bus = MashupBus.allCases.map { _ in [[Float](repeating: 0, count: frames), [Float](repeating: 0, count: frames)] }
-            voiceA = [Float](repeating: 0, count: frames)
-            voiceB = [Float](repeating: 0, count: frames)
-            drumsA = [Float](repeating: 0, count: frames)
-            drumsB = guestDrums ? [Float](repeating: 0, count: frames) : []
+            self.keepsDrumsA = keepsDrumsA
+            self.keepsDrumsB = keepsDrumsB
         }
 
         func time(_ sample: Int) -> Double { Double(sample) / sampleRate }
+
+        private func make(_ b: MashupBus) {
+            guard bus[b.rawValue].isEmpty else { return }
+            bus[b.rawValue] = (0..<(b == .beat ? 1 : 2)).map { _ in MashupBuffer(count: frames) }
+        }
+
+        /// The samples are summed in chunks this long, so the gain curves are never built for a whole clip at once.
+        static let chunk = 1 << 16
 
         /// Multiplies a clip by a lane (the clip starts at output sample `start`) and records the lane.
         func apply(_ lane: MashupGainLane, to clip: inout [[Float]], startingAt start: Int, target: String) {
             automation.append(MashupAutomationEntry(target: target, lane: lane))
             let n = clip.map(\.count).min() ?? 0
-            let g = lane.fill(from: start, count: n, sampleRate: sampleRate)
-            for c in clip.indices {
-                clip[c].withUnsafeMutableBufferPointer { p in for i in 0..<n { p[i] *= g[i] } }
+            var offset = 0
+            while offset < n {
+                let m = min(Mix.chunk, n - offset)
+                let g = lane.fill(from: start + offset, count: m, sampleRate: sampleRate)
+                for c in clip.indices {
+                    clip[c].withUnsafeMutableBufferPointer { p in for i in 0..<m { p[offset + i] *= g[i] } }
+                }
+                offset += m
             }
         }
 
@@ -590,28 +685,57 @@ nonisolated enum MashupRenderer {
                 fall = lane.fill(from: start + n - z, count: z, sampleRate: sampleRate)
             }
             placements.append(MashupClipPlacement(name: name, bus: b.name, startSample: start, frames: n, gain: Double(gain)))
-            var tapSum = tap == nil ? [] : [Float](repeating: 0, count: n)
-            for c in 0..<2 {
-                let source = clip[min(c, clip.count - 1)]
-                source.withUnsafeBufferPointer { s in
-                    bus[b.rawValue][c].withUnsafeMutableBufferPointer { out in
-                        for i in 0..<n {
+            make(b)
+            for channel in bus[b.rawValue] { channel.mark(start..<(start + n)) }
+            // A tap nobody keeps is not built. The voices always are; their buffers appear with the first clip.
+            var tapBuffer: UnsafeMutableBufferPointer<Float>? = nil
+            if let tap {
+                switch tap {
+                case .voiceA: if voiceA.isEmpty { voiceA = MashupBuffer(count: frames) }; tapBuffer = voiceA.samples
+                case .voiceB: if voiceB.isEmpty { voiceB = MashupBuffer(count: frames) }; tapBuffer = voiceB.samples; hasGuestVoice = true
+                case .drumsA: if keepsDrumsA { if drumsA.isEmpty { drumsA = MashupBuffer(count: frames) }; tapBuffer = drumsA.samples }
+                case .drumsB: if keepsDrumsB { if drumsB.isEmpty { drumsB = MashupBuffer(count: frames) }; tapBuffer = drumsB.samples }
+                }
+            }
+            switch tap {
+            case .voiceA?: voiceA.mark(start..<(start + n))
+            case .voiceB?: voiceB.mark(start..<(start + n))
+            case .drumsA?:
+                if keepsDrumsA {
+                    if let windows = drumsAWindows { for w in windows { let r = w.clamped(to: start..<(start + n)); if !r.isEmpty { drumsA.mark(r) } } }
+                    else { drumsA.mark(start..<(start + n)) }
+                }
+            case .drumsB?: if keepsDrumsB { drumsB.mark(start..<(start + n)) }
+            case nil: break
+            }
+            var tapSum = [Float](repeating: 0, count: tapBuffer == nil ? 0 : min(Mix.chunk, n))
+            let channels = bus[b.rawValue].count
+            var base = 0
+            while base < n {
+                let m = min(Mix.chunk, n - base)
+                if tapBuffer != nil { for i in 0..<m { tapSum[i] = 0 } }
+                for c in 0..<channels {
+                    let source = clip[min(c, clip.count - 1)]
+                    let out = bus[b.rawValue][c].samples
+                    source.withUnsafeBufferPointer { s in
+                        for j in 0..<m {
+                            let i = base + j
                             var v = s[i] * gain
                             if i < rise.count { v *= rise[i] }
                             if i >= n - fall.count { v *= fall[i - (n - fall.count)] }
                             out[start + i] += v
-                            if tap != nil { tapSum[i] += v }
+                            if tapBuffer != nil { tapSum[j] += v }
                         }
                     }
                 }
-            }
-            guard let tap else { return }
-            func sum(into buffer: inout [Float]) { for i in 0..<n { buffer[start + i] += tapSum[i] * 0.5 } }
-            switch tap {
-            case .voiceA: sum(into: &voiceA)
-            case .voiceB: sum(into: &voiceB); hasGuestVoice = true
-            case .drumsA: sum(into: &drumsA)
-            case .drumsB: if !drumsB.isEmpty { sum(into: &drumsB) }
+                if let tapBuffer {
+                    if tap == .drumsA, let windows = drumsAWindows {
+                        for j in 0..<m where windows.contains(where: { $0.contains(start + base + j) }) { tapBuffer[start + base + j] += tapSum[j] * 0.5 }
+                    } else {
+                        for j in 0..<m { tapBuffer[start + base + j] += tapSum[j] * 0.5 }
+                    }
+                }
+                base += m
             }
         }
 
@@ -620,10 +744,15 @@ nonisolated enum MashupRenderer {
         func thin(_ clip: inout [[Float]], above corner: Double, by lane: MashupGainLane, startingAt start: Int, target: String) {
             automation.append(MashupAutomationEntry(target: target, lane: lane))
             let n = clip.map(\.count).min() ?? 0
-            let m = lane.fill(from: start, count: n, sampleRate: sampleRate)
             for c in clip.indices {
                 let top = MashupDSP.highPassed(clip[c], corner)
-                clip[c].withUnsafeMutableBufferPointer { p in for i in 0..<n { p[i] = p[i] * (1 - m[i]) + top[i] * m[i] } }
+                var offset = 0
+                while offset < n {
+                    let m = min(Mix.chunk, n - offset)
+                    let g = lane.fill(from: start + offset, count: m, sampleRate: sampleRate)
+                    clip[c].withUnsafeMutableBufferPointer { p in for i in 0..<m { p[offset + i] = p[offset + i] * (1 - g[i]) + top[offset + i] * g[i] } }
+                    offset += m
+                }
             }
         }
 
@@ -633,41 +762,86 @@ nonisolated enum MashupRenderer {
             let lo = max(a, 0), hi = min(b, frames)
             guard hi > lo else { return }
             let g = lane.fill(from: lo, count: hi - lo, sampleRate: sampleRate)
-            func thinned(_ x: inout [Float]) {
-                let top = MashupDSP.highPassed(x, corner, range: lo..<hi)
-                x.withUnsafeMutableBufferPointer { p in for i in 0..<(hi - lo) { p[lo + i] = p[lo + i] * g[i] + top[i] * thinGain * (1 - g[i]) } }
+            func thinned(_ x: MashupBuffer) {
+                guard !x.isEmpty else { return }
+                let p = x.samples
+                x.mark(lo..<hi)
+                let top = MashupDSP.highPassed(UnsafeBufferPointer(p), corner, range: lo..<hi)
+                for i in 0..<(hi - lo) { p[lo + i] = p[lo + i] * g[i] + top[i] * thinGain * (1 - g[i]) }
             }
-            func silenced(_ x: inout [Float]) {
-                x.withUnsafeMutableBufferPointer { p in for i in 0..<(hi - lo) { p[lo + i] *= g[i] } }
+            func silenced(_ x: MashupBuffer) {
+                guard !x.isEmpty else { return }
+                let p = x.samples
+                // A sample that is exactly zero stays zero (a gain is never negative), and is not written: pages of a
+                // buffer that were never touched stay unbacked.
+                for r in x.writtenRanges(in: lo..<hi) { for s in r where p[s] != 0 { p[s] *= g[s - lo] } }
             }
             for b in MashupBus.allCases {
                 automation.append(MashupAutomationEntry(target: "bus \(b.name): the beat drops out for the peak", lane: lane))
-                for c in 0..<2 {
-                    if b == .inst { thinned(&bus[b.rawValue][c]) } else { silenced(&bus[b.rawValue][c]) }
+                for channel in bus[b.rawValue] {
+                    if b == .inst { thinned(channel) } else { silenced(channel) }
                 }
             }
             automation.append(MashupAutomationEntry(target: "taps: the beat drops out for the peak", lane: lane))
-            silenced(&voiceA)
-            silenced(&voiceB)
-            thinned(&drumsA)
-            if !drumsB.isEmpty { thinned(&drumsB) }
+            silenced(voiceA)
+            silenced(voiceB)
+            thinned(drumsA)
+            thinned(drumsB)
         }
 
         /// Applies one lane to a whole bus from `start` on (a closing fade) and records it.
         func applyToEverything(from start: Int, lane l: MashupGainLane, buses: [MashupBus], taps: Bool, target: String) {
             let first = max(start, 0)
             guard first < frames else { return }
-            let g = l.fill(from: first, count: frames - first, sampleRate: sampleRate)
-            for b in buses {
-                automation.append(MashupAutomationEntry(target: "bus \(b.name): \(target)", lane: l))
-                for c in 0..<2 { bus[b.rawValue][c].withUnsafeMutableBufferPointer { p in for i in first..<frames { p[i] *= g[i - first] } } }
+            for b in buses { automation.append(MashupAutomationEntry(target: "bus \(b.name): \(target)", lane: l)) }
+            if taps { automation.append(MashupAutomationEntry(target: "voice taps: \(target)", lane: l)) }
+            // A lane that ends at zero leaves nothing after its last key: that part is silenced by giving its pages back.
+            var silent = frames
+            if let last = l.keys.last, last.gain == 0 { silent = min(Int((last.time * sampleRate).rounded(.up)) + 1, frames) }
+            var offset = first
+            while offset < silent {
+                let m = min(Mix.chunk, silent - offset)
+                let g = l.fill(from: offset, count: m, sampleRate: sampleRate)
+                func scale(_ x: MashupBuffer) {
+                    guard !x.isEmpty else { return }
+                    let p = x.samples
+                    for r in x.writtenRanges(in: offset..<(offset + m)) { for s in r where p[s] != 0 { p[s] *= g[s - offset] } }
+                }
+                for b in buses { for channel in bus[b.rawValue] { scale(channel) } }
+                if taps { scale(voiceA); scale(voiceB); scale(drumsA); scale(drumsB) }
+                offset += m
             }
-            if taps {
-                automation.append(MashupAutomationEntry(target: "voice taps: \(target)", lane: l))
-                for i in first..<frames { voiceA[i] *= g[i - first]; voiceB[i] *= g[i - first]; drumsA[i] *= g[i - first] }
-                if !drumsB.isEmpty { for i in first..<frames { drumsB[i] *= g[i - first] } }
+            if silent < frames {
+                for b in buses { for channel in bus[b.rawValue] { channel.clear(from: silent) } }
+                if taps { voiceA.clear(from: silent); voiceB.clear(from: silent); drumsA.clear(from: silent); drumsB.clear(from: silent) }
             }
         }
+    }
+
+    /// `MashupDSP.activity` of the two voice taps summed (the second may be absent), without building the sum: the
+    /// 10 ms levels are read off the Float sums sample by sample.
+    private static func voiceActivity(_ a: MashupBuffer, _ b: MashupBuffer?, frames: Int) -> [Bool] {
+        let hop = MashupDSP.hopSamples
+        let x = a.isEmpty ? nil : a.samples, y = (b?.isEmpty ?? true) ? nil : b!.samples
+        var levels = [Double](repeating: 0, count: frames / hop)
+        let block = MashupBuffer.block
+        for k in levels.indices {
+            var sum = 0.0
+            let first = k * hop, last = (k + 1) * hop - 1
+            // A hop on blocks neither voice has written is silent, and is not read.
+            let readA = x != nil && (a.isWritten(block: first / block) || a.isWritten(block: last / block))
+            let readB = y != nil && (b!.isWritten(block: first / block) || b!.isWritten(block: last / block))
+            if readA || readB {
+                for i in first...last {
+                    var v: Float = readA ? x![i] : 0
+                    if readB { v += y![i] }
+                    let d = Double(v)
+                    sum += d * d
+                }
+            }
+            levels[k] = 20 * log10((sum / Double(hop)).squareRoot() + 1e-9)
+        }
+        return MashupPlanner.activity(levelsDb: levels)
     }
 
     /// Runs `count` jobs, several at once when `parallel`, and returns their results in order.
@@ -737,7 +911,7 @@ nonisolated enum MashupRenderer {
         guard input.lead.id == job.lead, input.guest.id == job.guest else {
             throw MashupRenderError.wrongSongs("the plan is for \(job.lead) leading \(job.guest); got \(input.lead.id) and \(input.guest.id)")
         }
-        guard input.leadStems.frames > 0, input.guestStems.frames > 0 else { throw MashupRenderError.emptyStems("a song has no audio") }
+        guard input.leadSource.recordFrames > 0, input.guestSource.recordFrames > 0 else { throw MashupRenderError.emptyStems("a song has no audio") }
         let ls = input.lead, gs = input.guest
         let lead = try MashupPlanner.shape(ls), guest = try MashupPlanner.shape(gs)
         let SR = sampleRate
@@ -762,13 +936,14 @@ nonisolated enum MashupRenderer {
         func sample(bar position: Double) -> Int { Int((position * bar * SR).rounded(.toNearestOrEven)) }  // engine.Mix.add's index
 
         // The mix is as long as the engine makes it: the whole body, before the ending rule, plus 28 bars.
-        let mix = Mix(frames: Int((Double(intro + 4 * lead.body.count + 28) * bar * SR).rounded(.toNearestOrEven)), guestDrums: switching)
+        let mix = Mix(frames: Int((Double(intro + 4 * lead.body.count + 28) * bar * SR).rounded(.toNearestOrEven)),
+                      keepsDrumsA: switching || options.keepTaps, keepsDrumsB: switching && options.keepTaps)
         let srcLead0 = ls.t(lead.barOf(0))
         let bodyStart = sample(bar: Double(intro))
         let P = plan.teaserBars
-        let introBar = introWindow(ls, input.leadStems, per: lead.per) ?? lead.barOf(0)
+        let introBar = introWindow(ls, input.leadSource, per: lead.per) ?? lead.barOf(0)
         let ending = plan.ending
-        let recordEnd = Double(input.leadStems.frames) / SR
+        let recordEnd = Double(input.leadSource.recordFrames) / SR
         let sourceEnd = ending.sourceEnd
 
         // ── Every stretch the render needs, known from the plan alone, done up front (several at once). ──
@@ -791,7 +966,7 @@ nonisolated enum MashupRenderer {
         }
         for stem in MashupStem.allCases {
             jobs.append((.body(stem), {
-                try clip(ls, input.leadStems, stem, bar: lead.barOf(0), bars: 4 * n * lead.per, seconds: 4 * Double(n) * bar, semitones: leadSemis,
+                try clip(ls, input.leadSource, stem, bar: lead.barOf(0), bars: 4 * n * lead.per, seconds: 4 * Double(n) * bar, semitones: leadSemis,
                          settings: settings, leadIn: leadIn)
             }))
         }
@@ -802,29 +977,29 @@ nonisolated enum MashupRenderer {
             let source = guest.barOf(t.guestBlocks[0]) - t.leadInBars * guest.per
             for stem in turnStems {
                 jobs.append((.turn(index, stem), {
-                    try clip(gs, input.guestStems, stem, bar: source, bars: bars * guest.per, seconds: Double(bars) * bar, semitones: guestSemis, settings: settings)
+                    try clip(gs, input.guestSource, stem, bar: source, bars: bars * guest.per, seconds: Double(bars) * bar, semitones: guestSemis, settings: settings)
                 }))
             }
         }
         for (index, l) in plan.backgroundLayers.enumerated() {
             jobs.append((.layer(index), {
-                try clip(gs, input.guestStems, .vocals, bar: guest.barOf(l.guestBlock), bars: 4 * l.blocks * guest.per, seconds: 4 * Double(l.blocks) * bar,
+                try clip(gs, input.guestSource, .vocals, bar: guest.barOf(l.guestBlock), bars: 4 * l.blocks * guest.per, seconds: 4 * Double(l.blocks) * bar,
                          semitones: guestSemis, settings: settings)
             }))
         }
         if let peak = plan.peak, peak.callSource.count == 2 {
             jobs.append((.call, {
-                try span(input.guestStems, .vocals, from: peak.callSource[0] - 0.05, to: peak.callSource[1] + 0.1, rate: rateGuest, semitones: guestSemis, settings: settings)
+                try span(input.guestSource, .vocals, from: peak.callSource[0] - 0.05, to: peak.callSource[1] + 0.1, rate: rateGuest, semitones: guestSemis, settings: settings)
             }))
         }
         for stem in [MashupStem.drums, .bass, .other] {
             jobs.append((.intro(stem), {
-                try clip(ls, input.leadStems, stem, bar: introBar, bars: 8 * lead.per, seconds: 8 * bar, semitones: leadSemis, settings: settings)
+                try clip(ls, input.leadSource, stem, bar: introBar, bars: 8 * lead.per, seconds: 8 * bar, semitones: leadSemis, settings: settings)
             }))
         }
         if P > 0 {
             jobs.append((.teaser, {
-                try clip(ls, input.leadStems, .vocals, bar: lead.barOf(0) - P * lead.per, bars: P * lead.per, seconds: Double(P) * bar, semitones: leadSemis, settings: settings)
+                try clip(ls, input.leadSource, .vocals, bar: lead.barOf(0) - P * lead.per, bars: P * lead.per, seconds: Double(P) * bar, semitones: leadSemis, settings: settings)
             }))
         }
         // What follows the body: the record's own ending (play-out), or its continuation under a fade.
@@ -836,7 +1011,7 @@ nonisolated enum MashupRenderer {
         switch ending.mode {
         case .playOut:
             for stem in MashupStem.allCases {
-                jobs.append((.tail(stem), { try span(input.leadStems, stem, from: tailStart, to: recordEnd, rate: rateLead, semitones: leadSemis, settings: settings) }))
+                jobs.append((.tail(stem), { try span(input.leadSource, stem, from: tailStart, to: recordEnd, rate: rateLead, semitones: leadSemis, settings: settings) }))
             }
         case .fade:
             if voiceFades && !options.voiceNeverCut {
@@ -848,7 +1023,7 @@ nonisolated enum MashupRenderer {
             }
             let bandEnd = min(sourceEnd + voiceExtension + MashupPlanner.fadeBars * bar * rateLead + 0.5, recordEnd)
             for stem in [MashupStem.drums, .bass, .other] {
-                jobs.append((.tail(stem), { try span(input.leadStems, stem, from: tailStart, to: bandEnd, rate: rateLead, semitones: leadSemis, settings: settings) }))
+                jobs.append((.tail(stem), { try span(input.leadSource, stem, from: tailStart, to: bandEnd, rate: rateLead, semitones: leadSemis, settings: settings) }))
             }
             if voiceFades {
                 voiceTailEnd = bandEnd
@@ -856,7 +1031,7 @@ nonisolated enum MashupRenderer {
                 voiceTailEnd = min(sourceEnd + voiceExtension + 0.15, recordEnd)
             }
             if let end = voiceTailEnd {
-                jobs.append((.tail(.vocals), { try span(input.leadStems, .vocals, from: tailStart, to: end, rate: rateLead, semitones: leadSemis, settings: settings) }))
+                jobs.append((.tail(.vocals), { try span(input.leadSource, .vocals, from: tailStart, to: end, rate: rateLead, semitones: leadSemis, settings: settings) }))
             }
         case .ring, .stop:
             break
@@ -867,33 +1042,55 @@ nonisolated enum MashupRenderer {
         func lap(_ stage: String) {
             guard profiling else { return }
             let now = Date()
-            FileHandle.standardError.write(Data(String(format: "  [profile] %@: %.2f s\n", stage, now.timeIntervalSince(mark)).utf8))
+            let memory = MashupMemory.footprint()
+            FileHandle.standardError.write(Data(String(format: "  [profile] %@: %.2f s, footprint %.0f MB (peak %.0f MB)\n", stage, now.timeIntervalSince(mark),
+                                                       Double(memory.current) / 1_048_576, Double(memory.peak) / 1_048_576).utf8))
             mark = now
         }
-        let work = jobs
-        let rendered = try run(work.count, parallel: options.parallel) { try work[$0].1() }
-        var pieces: [Piece: [[Float]]] = [:]
-        for (i, j) in work.enumerated() { pieces[j.0] = rendered[i] }
-        // The body's lead-in is set aside, so every measurement and lane below sees the body as it always was.
-        var bodyLeadIn: [MashupStem: [[Float]]] = [:]
-        if leadIn > 0 {
-            for stem in MashupStem.allCases {
-                let y = pieces[.body(stem)]!
-                bodyLeadIn[stem] = y.map { Array($0[..<leadIn]) }
-                pieces[.body(stem)] = y.map { Array($0[leadIn...]) }
-            }
+        // A stretch is made when it is needed and let go once it has been mixed (or measured), so only a few of
+        // them exist at a time. They are deterministic, so one made twice (a turn's voice, measured and then mixed)
+        // is the same samples both times.
+        let table = Dictionary(uniqueKeysWithValues: jobs.map { ($0.0, $0.1) })
+        let stretchCount = jobs.count
+        func make(_ piece: Piece) throws -> [[Float]]? { try table[piece]?() }
+        /// Several at once (they are small): the ones that exist, by piece.
+        func make(_ list: [Piece]) throws -> [Piece: [[Float]]] {
+            let present = list.filter { table[$0] != nil }
+            let made = try run(present.count, parallel: options.parallel) { try table[present[$0]]!() }
+            var out: [Piece: [[Float]]] = [:]
+            for (i, p) in present.enumerated() { out[p] = made[i] }
+            return out
         }
-        lap("\(work.count) stretches")
+        // The body's lead-in is set aside, so every measurement and lane below sees the body as it always was.
+        func body(_ stem: MashupStem) throws -> (head: [[Float]]?, body: [[Float]]) {
+            var y = try make(.body(stem))!
+            guard leadIn > 0 else { return (nil, y) }
+            let head = y.map { Array($0[..<leadIn]) }
+            for c in y.indices { y[c].removeFirst(leadIn) }
+            return (head, y)
+        }
+        lap("\(stretchCount) stretches planned")
 
         // ── Measurements on the rendered voices (the engine measures its stretched clips, so do we). ──
-        let rawA = MashupDSP.mono(pieces[.body(.vocals)]!)
-        let actA = MashupPlanner.withWords(MashupDSP.activity(rawA), ls, src0: srcLead0, rate: rateLead, out0: T0, clip0: T0)
+        // The lead's vocal stretch is made first and kept for the mix; its mono copy is only for the measures.
+        var vocalsBody: (head: [[Float]]?, body: [[Float]])? = try body(.vocals)
+        // The lead's voice is measured as the mono mix of the stretch, a piece at a time: its levels in 10 ms steps, and its
+        // loudness over each chorus. (The same samples as one mono copy of the whole voice, which is never made.)
+        var voiceBody = vocalsBody!.body
+        let voiceFrames = voiceBody.map(\.count).min() ?? 0
+        var levelsA: [Double] = []
+        let piece = MashupDSP.hopSamples * 4096
+        for start in stride(from: 0, to: voiceFrames, by: piece) {
+            levelsA += MashupDSP.levelsDb(MashupDSP.mono(voiceBody, range: start..<min(start + piece, voiceFrames)))
+        }
+        let actA = MashupPlanner.withWords(MashupPlanner.activity(levelsDb: levelsA), ls, src0: srcLead0, rate: rateLead, out0: T0, clip0: T0)
         let wordsA = MashupPlanner.withWords([Bool](repeating: false, count: actA.count), ls, src0: srcLead0, rate: rateLead, out0: T0, clip0: T0)
         // Rule 7: every front voice is matched to the lead's chorus voice.
         let chorusLevels = (0..<n).filter { labels[$0].isChorus }.map { q -> Double in
-            let a = min(Int(4 * Double(q) * bar * SR), rawA.count), b = min(Int(4 * Double(q + 1) * bar * SR), rawA.count)
-            return MashupDSP.loudness(Array(rawA[a..<b]))
+            let a = min(Int(4 * Double(q) * bar * SR), voiceFrames), b = min(Int(4 * Double(q + 1) * bar * SR), voiceFrames)
+            return MashupDSP.loudness(MashupDSP.mono(voiceBody, range: a..<b))
         }
+        voiceBody = []
         let target = chorusLevels.isEmpty ? -70 : MashupPlanner.median(chorusLevels)
         func voiceGain(_ monoVoice: [Float]) -> (gain: Double, lufs: Double) {
             let lufs = MashupDSP.loudness(monoVoice)
@@ -908,7 +1105,7 @@ nonisolated enum MashupRenderer {
         }
         var turns: [Turn] = []
         for (index, t) in plan.turns.enumerated() {
-            let voice = MashupDSP.mono(pieces[.turn(index, .vocals)]!)
+            let voice = MashupDSP.mono(try make(.turn(index, .vocals))!)
             let start = t.clipStart, S = t.plannedIn, E = t.plannedOut
             var tIn = t.handoffIn, tOut = t.handoffOut
             // A handoff at a line end comes from the transcript and stands. A handoff at a pause is found on the
@@ -930,12 +1127,18 @@ nonisolated enum MashupRenderer {
 
         // ── The lead's drums: does its chorus carry a kick on every beat, and where do its hits sit on the grid? ──
         let firstChorus = lead.labels.firstIndex(where: \.isChorus) ?? 0
-        let fourFloor = MashupDSP.fourFloor(drums: input.leadStems.drums, song: ls, bar: lead.barOf(firstChorus))
+        // Only the passage the measure reads is taken from the drum stem.
+        let fourFloor: Double
+        if let span = MashupDSP.fourFloorSpan(song: ls, bar: lead.barOf(firstChorus), frames: input.leadSource.frames(.drums)) {
+            fourFloor = MashupDSP.fourFloor(passage: try input.leadSource.read(.drums, span), song: ls)
+        } else {
+            fourFloor = .nan
+        }
         let programmedKick = fourFloor < fourFloorLimit  // NaN (nothing to measure) never asks for a kick
         // The detector reads every kick late by a fixed amount; the programmed kick, exactly on the grid, is the zero.
         let zero = MashupDSP.gridPhase(drums: MashupDSP.kickBus(bars: 16, bar: bar), bar: bar).ms
-        let leadPhase = MashupDSP.gridPhase(drums: MashupDSP.mono(pieces[.body(.drums)]!), bar: bar)
-        let leadRel = leadPhase.confidence >= gridPhaseConfidence && abs(leadPhase.ms - zero) <= maxLagMs ? leadPhase.ms - zero : 0
+        // The lead's drum phase is measured on the body's drum stretch when it comes up in the mix below.
+        var leadPhase: (ms: Int, confidence: Double) = (0, 0)
         // Switch: the guest's record is level-matched to the lead's over their choruses (mashup.scale, from the
         // analysis' per-bar stem levels).
         func chorusLevel(_ x: MashupSongShape) -> Double {
@@ -979,13 +1182,18 @@ nonisolated enum MashupRenderer {
         let barLabels = labels.flatMap { [$0, $0, $0, $0] }
         let kickBars = barLabels.map { programmedKick && $0.isChorus }
         let bodyFrames = Int(4 * Double(n) * bar * SR)  // fullsong.env's length; the clip may be one sample longer
+        if switching && !options.keepTaps {
+            mix.drumsAWindows = turns.map { tr in Int((tr.S - cross) * SR)..<(Int((tr.S + cross) * SR) + 1) }
+        }
         for stem in MashupStem.allCases {
-            var y = pieces.removeValue(forKey: .body(stem))!
+            var (head, y) = stem == .vocals ? vocalsBody! : try body(stem)
+            if stem == .vocals { vocalsBody = nil }
+            if stem == .drums { leadPhase = MashupDSP.gridPhase(stereoDrums: y, bar: bar) }
             for c in y.indices where y[c].count > bodyFrames { y[c].removeLast(y[c].count - bodyFrames) }
             // With the overlapped entrance the clip begins on its lead-in, 30 ms before the first downbeat, and its
             // fade-in is over by the downbeat. The lanes are placed in output time, so the body itself gets the same
             // gains either way.
-            if let head = bodyLeadIn[stem] { y = zip(head, y).map { $0 + $1 } }
+            if let head { y = zip(head, y).map { $0 + $1 } }
             let firstSample = bodyStart - leadIn
             let name = "lead body \(stem.rawValue)"
             var levels: [Double] = []
@@ -1006,7 +1214,9 @@ nonisolated enum MashupRenderer {
             }
             mix.add(stem.bus, y, at: firstSample, fadeIn: bodyFadeIn, fadeOut: clipFadeSeconds,
                     tap: stem == .vocals ? .voiceA : stem == .drums ? .drumsA : nil, name: name)
+            lap("body \(stem.rawValue) mixed (mix is \(mix.frames) frames)")
         }
+        let leadRel = leadPhase.confidence >= gridPhaseConfidence && abs(leadPhase.ms - zero) <= maxLagMs ? leadPhase.ms - zero : 0
         // The programmed kick: one clip per run of chorus bars, on the lead's own drum phase (rule 9).
         if programmedKick {
             let late = -Int((Double(-leadRel) / 1000 * SR).rounded(.toNearestOrEven))  // mashup.shift(bus, −lead_rel)
@@ -1030,7 +1240,11 @@ nonisolated enum MashupRenderer {
             // there is the guest moved: measured straight against the running drums, and used when within 40 ms.
             var lag = 0
             var measured: Int? = nil
-            if switching, let drums = pieces[.turn(index, .drums)] {
+            // The turn's stems are stretched one at a time and each is let go once it is mixed (the drums first on a
+            // switch: they are measured against the running drums, then mixed).
+            var turnPieces: [Piece: [[Float]]] = [:]
+            if switching { turnPieces[.turn(index, .drums)] = try make(.turn(index, .drums)) }
+            if switching, let drums = turnPieces[.turn(index, .drums)] {
                 let a0 = Int((tr.S - cross) * SR), a1 = Int((tr.S + cross) * SR)
                 let g0 = a0 - Int(tr.start * SR)
                 let lo = min(max(g0, 0), drums[0].count), hi = min(max(g0 + (a1 - a0), lo), drums[0].count)
@@ -1040,10 +1254,10 @@ nonisolated enum MashupRenderer {
                 let r0 = a0 + (lo - g0)
                 var reference = [Float](repeating: 0, count: segment.count)
                 let first = max(-r0, 0), last = min(segment.count, mix.frames - r0)
-                if first < last {
-                    mix.bus[MashupBus.beat.rawValue][0].withUnsafeBufferPointer { beat in
-                        for i in first..<last { reference[i] = mix.drumsA[r0 + i] + beat[r0 + i] }
-                    }
+                if first < last, !mix.drumsA.isEmpty {
+                    // No programmed kick: its bus is silent, and adds a zero.
+                    let beat = mix.bus[MashupBus.beat.rawValue].first?.samples, drumsA = mix.drumsA.samples
+                    for i in first..<last { reference[i] = drumsA[r0 + i] + (beat?[r0 + i] ?? 0) }
                 }
                 let found = MashupDSP.grooveLag(reference: reference, drums: segment)
                 measured = found
@@ -1069,7 +1283,7 @@ nonisolated enum MashupRenderer {
             let bandLane = MashupGainLane.ramped("guest's band comes in and leaves", options.bandCrossfade, [
                 MashupGainKey(tr.S - cross, 0), MashupGainKey(tr.S + cross, 1), MashupGainKey(tr.E - cross, 1), MashupGainKey(tr.E + cross, 0)])
             for stem in turnStems {
-                var y = pieces.removeValue(forKey: .turn(index, stem))!
+                var y = try turnPieces.removeValue(forKey: .turn(index, stem)) ?? make(.turn(index, stem))!
                 if lag != 0 { y = y.map { MashupDSP.shifted($0, ms: lag) } }
                 let name = "guest turn \(index + 1) \(stem.rawValue)"
                 if stem == .vocals {
@@ -1088,11 +1302,12 @@ nonisolated enum MashupRenderer {
             }
         }
 
+        lap("turns mixed")
         // ── The other song underneath the lead's last chorus: its voice 8 dB under the front one, swelling in over
         //    two bars and out over one (rules 4 and 18). ──
         var layers: [MashupRenderReport.Layer] = []
         for (index, l) in plan.backgroundLayers.enumerated() {
-            guard var y = pieces.removeValue(forKey: .layer(index)) else { continue }
+            guard var y = try make(.layer(index)) else { continue }
             let at = sample(bar: Double(intro + 4 * l.leadBlock))
             let frames = y.map(\.count).min() ?? 0
             let up = Int(2 * bar * SR), down = Int(bar * SR)
@@ -1107,10 +1322,11 @@ nonisolated enum MashupRenderer {
             layers.append(.init(leadBlock: l.leadBlock, guestBlock: l.guestBlock, blocks: l.blocks, gainDb: 20 * log10(g.gain * BG), voiceLUFS: g.lufs))
         }
 
+        lap("layers mixed")
         // ── Peak moment (rule 21): the beat drops out, the guest's anchor line is called out twice over the drop,
         //    and the lead's final chorus comes back in on its downbeat. ──
         var peakReport: MashupRenderReport.Peak? = nil
-        if let peak = plan.peak, let call = pieces.removeValue(forKey: .call), (call.map(\.count).min() ?? 0) > 0 {
+        if let peak = plan.peak, let call = try make(.call), (call.map(\.count).min() ?? 0) > 0 {
             let Lc = Double(call[0].count) / SR
             // The drop is sized to the call as rendered (the planner estimated it from the source span).
             let D = Int(max(1, min(4, ((2 * Lc + 0.2) / bar).rounded(.up))))
@@ -1136,18 +1352,15 @@ nonisolated enum MashupRenderer {
                                plannedBars: peak.bars)
         }
 
+        lap("peak moment mixed")
         // ── Intro: an 8-bar instrumental window of the lead, played twice; its last ten bars are heard. Drums
         //    first, then bass, then the music opening up under a low-pass sweep. ──
         var seamOutput = 0
         do {
-            var loops: [MashupStem: [[Float]]] = [:]
-            var windowFrames = Int.max
-            for stem in [MashupStem.drums, .bass, .other] {
-                let w = pieces.removeValue(forKey: .intro(stem))!
-                windowFrames = min(windowFrames, w[0].count)
-                loops[stem] = w.map { $0 + $0 }  // shape.loop_twice
-            }
-            let n16 = min(Int((16 * bar * SR).rounded(.toNearestOrEven)), loops.values.map { $0[0].count }.min() ?? 0)
+            // Each stem's window is `clip`'s exactly 8 bars long, so the lengths are known before any is stretched; the three
+            // are then stretched and mixed one at a time (they are long on a slow song).
+            let windowFrames = max(Int((8 * bar * SR).rounded(.toNearestOrEven)), 0)
+            let n16 = min(Int((16 * bar * SR).rounded(.toNearestOrEven)), 2 * windowFrames)
             let nI = min(Int((Double(intro) * bar * SR).rounded(.toNearestOrEven)), n16)
             let skip = n16 - nI
             seamOutput = windowFrames - skip
@@ -1167,7 +1380,7 @@ nonisolated enum MashupRenderer {
                           Layer(stem: .bass, from: 4 * q, to: 7 * q, gain: 1, fadeOut: defaultFadeSeconds),
                           Layer(stem: .other, from: 6 * q, to: 10 * q, gain: 0.8, fadeOut: 0.02)]
             for layer in layers {
-                var y = loops[layer.stem]!.map { Array($0[skip..<n16]) }
+                var y = try make(.intro(layer.stem))!.map { w -> [Float] in Array((w + w)[skip..<n16]) }  // shape.loop_twice
                 let name = "intro \(layer.stem.rawValue)"
                 if options.seamMicrofade && seamOutput - k >= 0 { mix.apply(seam, to: &y, startingAt: 0, target: name) }
                 if layer.stem == .other { y = y.map { MashupDSP.lowPassSweep($0, from: 300, to: 9000) } }
@@ -1177,8 +1390,9 @@ nonisolated enum MashupRenderer {
                 mix.add(layer.stem.bus, y, at: 0, gain: layer.gain, fadeIn: defaultFadeSeconds, fadeOut: introFadeOut ?? layer.fadeOut, name: name)
             }
         }
+        lap("intro mixed")
         // Rule 15: sung teaser lines before the first sung block stay, as the end of the intro.
-        if P > 0, let y = pieces.removeValue(forKey: .teaser) {
+        if P > 0, let y = try make(.teaser) {
             mix.add(.vocals, y, at: sample(bar: Double(intro - P)), fadeIn: clipFadeSeconds, fadeOut: teaserFadeSeconds, tap: .voiceA, name: "teaser vocals")
         }
         // The riser runs up to the final chorus's downbeat. It is placed after the peak's drop, so it plays through it.
@@ -1202,7 +1416,7 @@ nonisolated enum MashupRenderer {
             // The record's own ending follows within 4 bars: it plays out, overlapping the body's 30 ms fade-out.
             let at = sample(bar: Double(intro + 4 * n) - join / bar)
             for stem in MashupStem.allCases {
-                guard let y = pieces.removeValue(forKey: .tail(stem)) else { continue }
+                guard let y = try make(.tail(stem)) else { continue }
                 mix.add(stem.bus, y, at: at, fadeIn: clipFadeSeconds, fadeOut: clipFadeSeconds, tap: stem == .vocals ? .voiceA : nil,
                         name: "record ending \(stem.rawValue)")
             }
@@ -1212,7 +1426,7 @@ nonisolated enum MashupRenderer {
             // We stop mid-song: the record carries on under the fade (shape.continue_into_fade).
             let at = sample(bar: (bodyEnd - join) / bar)
             for stem in [MashupStem.drums, .bass, .other, .vocals] {
-                guard let y = pieces.removeValue(forKey: .tail(stem)) else { continue }
+                guard let y = try make(.tail(stem)) else { continue }
                 mix.add(stem.bus, y, at: at, fadeIn: clipFadeSeconds, fadeOut: clipFadeSeconds, tap: stem == .vocals ? .voiceA : nil,
                         name: "continuation \(stem.rawValue)")
             }
@@ -1221,10 +1435,11 @@ nonisolated enum MashupRenderer {
         case .ring:
             break
         }
+        lap("ending clips mixed")
         // Where the last sung frame is, on the voices as mixed.
-        var voices = mix.voiceA
-        if mix.hasGuestVoice { for i in voices.indices { voices[i] += mix.voiceB[i] } }
-        let act = MashupDSP.activity(voices)
+        let act = voiceActivity(mix.voiceA, mix.hasGuestVoice ? mix.voiceB : nil, frames: mix.frames)
+        lap("voice activity")
+        if !options.keepTaps { mix.voiceA = .empty; mix.voiceB = .empty; mix.drumsA = .empty; mix.drumsB = .empty }
         var lastWord = bodyEnd
         let limit = min(Int(bodyEnd / MashupDSP.hopSeconds), act.count)
         if limit > 0, let last = act[0..<limit].lastIndex(of: true) { lastWord = Double(last + 1) * MashupDSP.hopSeconds }
@@ -1263,9 +1478,9 @@ nonisolated enum MashupRenderer {
         lap("measuring and mixing")
 
         // ── Master and end trim. ──
-        let mastered = MashupDSP.master(vocals: mix.bus[MashupBus.vocals.rawValue], inst: mix.bus[MashupBus.inst.rawValue],
-                                        bass: mix.bus[MashupBus.bass.rawValue], beat: mix.bus[MashupBus.beat.rawValue], fx: mix.bus[MashupBus.fx.rawValue],
-                                        stepsAtOnce: options.parallel ? 4 : 1)
+        // The programmed kick tap is the beat bus's one channel, which the master lets go of as it sums it.
+        let kickTap = programmedKick && options.keepTaps ? (mix.bus[MashupBus.beat.rawValue].first ?? .empty) : .empty
+        let mastered = MashupDSP.master(buses: &mix.bus, stepsAtOnce: options.parallel ? options.masterStepsAtOnce : 1)
         lap("master")
         var out = mastered.channels
         let trimmed = MashupDSP.trimEnd(&out)
@@ -1291,10 +1506,35 @@ nonisolated enum MashupRenderer {
             master: .init(driveDb: mastered.driveDb, sustainedReductionDb: mastered.sustainedReductionDb, mixPeak: mastered.mixPeak,
                           headroomGainDb: 20 * log10(max(mastered.headroomGain, 1e-12)), truePeakDb: mastered.truePeakDb),
             introWindowBar: introBar, seamSeconds: mix.time(seamOutput), joinSeconds: joinTime)
-        return MashupRender(channels: out, sampleRate: SR, leadVoice: Array(mix.voiceA.prefix(frames)), guestVoice: Array(mix.voiceB.prefix(frames)),
-                            hasGuestVoice: mix.hasGuestVoice, leadDrums: Array(mix.drumsA.prefix(frames)),
-                            guestDrums: Array(mix.drumsB.prefix(frames)),
-                            programmedKick: programmedKick ? Array(mix.bus[MashupBus.beat.rawValue][0].prefix(frames)) : [], report: report,
+        // The taps, cut to the mix's length (a tap that was never written is silence).
+        func tap(_ x: MashupBuffer, wanted: Bool) -> [Float] {
+            guard wanted else { return [] }
+            return x.isEmpty ? [Float](repeating: 0, count: frames) : x.array(prefix: frames)
+        }
+        let keep = options.keepTaps
+        let voiceA = tap(mix.voiceA, wanted: keep), voiceB = tap(mix.voiceB, wanted: keep), drumsA = tap(mix.drumsA, wanted: keep)
+        let drumsB = tap(mix.drumsB, wanted: keep && switching), kick = tap(kickTap, wanted: keep && programmedKick)
+        return MashupRender(channels: out, sampleRate: SR, leadVoice: voiceA, guestVoice: voiceB,
+                            hasGuestVoice: mix.hasGuestVoice, leadDrums: drumsA, guestDrums: drumsB,
+                            programmedKick: kick, report: report,
                             automation: mix.automation, placements: mix.placements)
+    }
+}
+
+/// The process's memory footprint, as the system counts it against the app (macOS and iOS): what is resident and
+/// dirty or compressed, which is what a memory limit on an iPhone is measured on. Zero where it cannot be read.
+nonisolated enum MashupMemory {
+    static func footprint() -> (current: Int, peak: Int) {
+        #if canImport(Darwin)
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+        }
+        guard result == KERN_SUCCESS else { return (0, 0) }
+        return (Int(info.phys_footprint), Int(info.ledger_phys_footprint_peak))
+        #else
+        return (0, 0)
+        #endif
     }
 }

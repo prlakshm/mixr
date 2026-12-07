@@ -28,6 +28,11 @@
 //                             microfade (5 ms on each side) or overlapped (a 30 ms crossfade onto the body's own
 //                             lead-in), for the owner to compare by ear
 //   --float                   write 32-bit float WAV
+//   --no-taps                 render without the diagnostic taps (the two voices, the two drum parts, the programmed
+//                             kick): the mix is the same, the .lead.wav and .guest.wav files and the quality gate's
+//                             voice checks are skipped, and the render holds four to five song-length buffers fewer
+//   --memory                  print the process's peak memory footprint (what the system counts against an app) right
+//                             after each render, then once more at the end
 //   --measure-lead            measure how far the stretched voices run ahead of the nominal timeline (no render)
 import Foundation
 
@@ -43,13 +48,17 @@ struct MashupRenderCLI {
         exit(2)
     }
 
-    static func loadStems(_ dir: URL, _ id: String) throws -> MashupStems {
-        func read(_ stem: String) throws -> [[Float]] {
-            let audio = try MashupWAV.read(dir.appendingPathComponent(id).appendingPathComponent("\(stem).wav"))
-            guard audio.sampleRate == 44_100 else { fail("\(id)/\(stem).wav is \(audio.sampleRate) Hz; the renderer needs 44.1 kHz stems") }
-            return audio.channels
+    /// The four stems of a song as files that are read a stretch at a time (mapped, never loaded whole).
+    static func loadStems(_ dir: URL, _ id: String) throws -> MashupStemSource {
+        var opened: [MashupStem: MashupWAV.Reader] = [:]
+        for stem in MashupStem.allCases {
+            let reader = try MashupWAV.Reader(dir.appendingPathComponent(id).appendingPathComponent("\(stem.rawValue).wav"))
+            guard reader.sampleRate == 44_100 else { fail("\(id)/\(stem.rawValue).wav is \(reader.sampleRate) Hz; the renderer needs 44.1 kHz stems") }
+            opened[stem] = reader
         }
-        return MashupStems(vocals: try read("vocals"), drums: try read("drums"), bass: try read("bass"), other: try read("other"))
+        let readers = opened
+        return MashupStemSource(frames: { readers[$0]!.frames }, read: { stem, range in MashupDSP.stereo(try readers[stem]!.read(range)) },
+                               readBuffers: { stem, range in readers[stem]!.readBuffers(range) })
     }
 
     static func main() throws {
@@ -59,7 +68,8 @@ struct MashupRenderCLI {
         var stemsDir: URL? = nil, outDir: URL? = nil
         var leadNotes: [String: String] = [:]
         var options = MashupRenderer.Options()
-        var float = false, measureLead = false
+        func megabytes(_ bytes: Int) -> String { String(format: "%.0f MB", Double(bytes) / 1_048_576) }
+        var float = false, measureLead = false, taps = true, memory = false
         var riserPath = "Mixr/Resources/SFX/riser.wav"
         var pairs: [String] = []
         func value(_ flag: String) -> String {
@@ -101,6 +111,8 @@ struct MashupRenderCLI {
                 options.entrance = entrance
             case "--float": float = true
             case "--measure-lead": measureLead = true
+            case "--no-taps": taps = false
+            case "--memory": memory = true
             default:
                 if a.hasPrefix("--") { fail("unknown option \(a)") }
                 pairs.append(a)
@@ -142,9 +154,12 @@ struct MashupRenderCLI {
             }
 
             clock = Date()
-            var render = try MashupRenderer.render(MashupRenderInput(plan: plan, lead: lead, guest: guest, leadStems: leadStems, guestStems: guestStems, riser: riser),
+            options.keepTaps = taps
+            var render = try MashupRenderer.render(MashupRenderInput(plan: plan, lead: lead, guest: guest, leadSource: leadStems, guestSource: guestStems, riser: riser),
                                                    options: options)
             let renderSeconds = Date().timeIntervalSince(clock)
+            let renderMemory = MashupMemory.footprint()
+            if memory { print("  peak memory footprint \(megabytes(renderMemory.peak)) (\(name))") }
             render.report.name = name
             let base = outDir!.appendingPathComponent(name).path
             if float {
@@ -152,8 +167,10 @@ struct MashupRenderCLI {
             } else {
                 try MashupWAV.write24(render.channels, sampleRate: render.sampleRate, to: URL(fileURLWithPath: base + ".wav"))
             }
-            try MashupWAV.writeFloat([render.leadVoice], sampleRate: render.sampleRate, to: URL(fileURLWithPath: base + ".lead.wav"))
-            try MashupWAV.writeFloat([render.guestVoice], sampleRate: render.sampleRate, to: URL(fileURLWithPath: base + ".guest.wav"))
+            if taps {
+                try MashupWAV.writeFloat([render.leadVoice], sampleRate: render.sampleRate, to: URL(fileURLWithPath: base + ".lead.wav"))
+                try MashupWAV.writeFloat([render.guestVoice], sampleRate: render.sampleRate, to: URL(fileURLWithPath: base + ".guest.wav"))
+            }
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             try encoder.encode(render.report).write(to: URL(fileURLWithPath: base + ".json"))
@@ -182,6 +199,7 @@ struct MashupRenderCLI {
                          r.report.lastWord, render.automation.count, render.placements.count))
             let steps = render.automation.map { $0.lane.largestStep(sampleRate: render.sampleRate) }.max() ?? 0
             print(String(format: "  largest gain change between two samples on any lane: %.4f", steps))
+            guard taps else { continue }  // the gate and the glitch checks read the taps
             let gate = AutoRenderQualityGate.evaluate(MashupRenderChecks.gateInput(render))
             print(gate.text)
             let glitches = MashupRenderChecks.evaluate(render)
@@ -192,19 +210,20 @@ struct MashupRenderCLI {
             let sorted = leads.sorted()
             print(String(format: "renderer lead over %d clips: median %.1f ms, range %.1f…%.1f ms", sorted.count, sorted[sorted.count / 2] * 1000, sorted[0] * 1000, sorted[sorted.count - 1] * 1000))
         } else if !measureLead {
-            print("\(pairs.count - failed)/\(pairs.count) renders passed the gate and the glitch checks")
+            if taps { print("\(pairs.count - failed)/\(pairs.count) renders passed the gate and the glitch checks") }
+            if memory { print("peak memory footprint of the whole run: \(megabytes(MashupMemory.footprint().peak))") }
         }
     }
 
     /// How far the stretched voices run ahead of the nominal clip timeline (MashupPlanner.Options.rendererLeadSeconds):
     /// for the lead's body and each guest turn, the offset at which the planner's level prediction from the source
     /// envelope best matches the 10 ms levels of the clip this stretcher actually rendered.
-    static func measureRendererLead(plan: MashupPlan, lead: MashupSongAnalysis, guest: MashupSongAnalysis, leadStems: MashupStems,
-                                    guestStems: MashupStems, settings: MashupStretcher.Settings) throws -> [Double] {
+    static func measureRendererLead(plan: MashupPlan, lead: MashupSongAnalysis, guest: MashupSongAnalysis, leadStems: MashupStemSource,
+                                    guestStems: MashupStemSource, settings: MashupStretcher.Settings) throws -> [Double] {
         let bar = plan.barSeconds
         let leadShape = try MashupPlanner.shape(lead), guestShape = try MashupPlanner.shape(guest)
         var found: [Double] = []
-        func measure(_ label: String, _ song: MashupSongAnalysis, _ stems: MashupStems, bar i: Int, bars: Int, seconds: Double, semis: Double) throws {
+        func measure(_ label: String, _ song: MashupSongAnalysis, _ stems: MashupStemSource, bar i: Int, bars: Int, seconds: Double, semis: Double) throws {
             let y = try MashupRenderer.clip(song, stems, .vocals, bar: i, bars: bars, seconds: seconds, semitones: semis, settings: settings)
             let measured = MashupDSP.levelsDb(MashupDSP.mono(y))
             let env = song.vocalEnvelope.monoDb.values

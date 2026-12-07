@@ -153,7 +153,26 @@ nonisolated enum AutoRenderMeters {
         let total = channels.map(\.count).min() ?? 0
         let r = range ?? 0..<total
         let lo = max(0, r.lowerBound), hi = min(total, r.upperBound)
-        let n = hi - lo
+        return integratedLoudness(channelCount: channels.count, frames: hi - lo, sampleRate: fs) { c, span, out in
+            channels[c].withUnsafeBufferPointer { p in
+                for i in 0..<span.count { out[i] = p[lo + span.lowerBound + i] }
+            }
+        }
+    }
+
+    /// The same measurement over samples that are produced on demand: `fill(channel, span, out)` writes the
+    /// channel's samples `span` (a window of at most `loudnessChunk` frames) to `out`. Nothing the length of the
+    /// signal is allocated: each channel runs through both K-weighting stages one sample at a time (the stages
+    /// are independent recursions, so interleaving them gives the same numbers as running them one after the
+    /// other) and only the running sum of squares is kept at the block edges.
+    static let loudnessChunk = 1 << 14
+
+    static func integratedLoudness(
+        channelCount: Int,
+        frames n: Int,
+        sampleRate fs: Double,
+        fill: (_ channel: Int, _ span: Range<Int>, _ out: UnsafeMutablePointer<Float>) -> Void
+    ) -> Double? {
         let blockSize = 0.400, step = 1.0 - 0.75
         guard n > 0, Double(n) >= blockSize * fs else { return nil }
         let stages = kWeightingStages(sampleRate: fs)
@@ -161,19 +180,57 @@ nonisolated enum AutoRenderMeters {
         let T = Double(n) / fs
         let numBlocks = Int(((T - blockSize) / (blockSize * step)).rounded(.toNearestOrEven)) + 1
         let scale = 1.0 / (blockSize * fs)
-        var z = [[Double]](repeating: [Double](repeating: 0, count: numBlocks), count: channels.count)
-        for (c, ch) in channels.enumerated() {
-            var x = ch[lo..<hi].map(Double.init)
-            for s in stages { x = s.apply(x) }
-            // Prefix sums of squares so overlapping blocks cost O(1) each.
-            var prefix = [Double](repeating: 0, count: n + 1)
-            for i in 0..<n { prefix[i + 1] = prefix[i] + x[i] * x[i] }
-            for j in 0..<numBlocks {
-                let l = Int(blockSize * (Double(j) * step) * fs)
-                let u = Int(blockSize * (Double(j) * step + 1) * fs)
-                let a = min(max(l, 0), n), b = min(max(u, 0), n)
-                z[c][j] = scale * (prefix[b] - prefix[a])
+        // Block j covers prefix[a[j]] ... prefix[b[j]] of the running sum of squares (a and b only grow).
+        var a = [Int](repeating: 0, count: numBlocks), b = [Int](repeating: 0, count: numBlocks)
+        for j in 0..<numBlocks {
+            let l = Int(blockSize * (Double(j) * step) * fs)
+            let u = Int(blockSize * (Double(j) * step + 1) * fs)
+            a[j] = min(max(l, 0), n); b[j] = min(max(u, 0), n)
+        }
+        var z = [[Double]](repeating: [Double](repeating: 0, count: numBlocks), count: channelCount)
+        var chunk = [Float](repeating: 0, count: loudnessChunk)
+        for c in 0..<channelCount {
+            var s0 = [Double](repeating: 0, count: stages.count), s1 = [Double](repeating: 0, count: stages.count)
+            var prefixA = [Double](repeating: 0, count: numBlocks), prefixB = [Double](repeating: 0, count: numBlocks)
+            var ca = 0, cb = 0
+            var acc = 0.0
+            var k = 0
+            while k <= n {
+                // prefix[k] is the sum of the first k squares.
+                while ca < numBlocks, a[ca] == k { prefixA[ca] = acc; ca += 1 }
+                while cb < numBlocks, b[cb] == k { prefixB[cb] = acc; cb += 1 }
+                if k == n { break }
+                // Samples k ..< end, up to the next block edge so the edges are read before their samples.
+                let end = min(k + loudnessChunk, n)
+                chunk.withUnsafeMutableBufferPointer { buf in
+                    fill(c, k..<end, buf.baseAddress!)
+                    var i = k
+                    var next = ca < numBlocks ? a[ca] : n
+                    if cb < numBlocks { next = min(next, b[cb]) }
+                    while i < end {
+                        // Run to the next edge that falls inside this chunk, then record it.
+                        let stop = min(end, next > i ? next : i + 1)
+                        for q in i..<stop {
+                            var v = Double(buf[q - k])
+                            for s in 0..<stages.count {
+                                let st = stages[s]
+                                let out = st.b0 * v + s0[s]
+                                s0[s] = st.b1 * v - st.a1 * out + s1[s]
+                                s1[s] = st.b2 * v - st.a2 * out
+                                v = out
+                            }
+                            acc += v * v
+                        }
+                        i = stop
+                        while ca < numBlocks, a[ca] == i { prefixA[ca] = acc; ca += 1 }
+                        while cb < numBlocks, b[cb] == i { prefixB[cb] = acc; cb += 1 }
+                        next = ca < numBlocks ? a[ca] : n
+                        if cb < numBlocks { next = min(next, b[cb]) }
+                    }
+                }
+                k = end
             }
+            for j in 0..<numBlocks { z[c][j] = scale * (prefixB[j] - prefixA[j]) }
         }
         let blockLoudness = (0..<numBlocks).map { j -> Double in
             -0.691 + 10 * log10(z.reduce(0) { $0 + $1[j] })
