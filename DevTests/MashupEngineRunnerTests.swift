@@ -57,6 +57,10 @@ let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("
 try? FileManager.default.removeItem(at: root)
 try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
 defer { try? FileManager.default.removeItem(at: root) }
+// The folder holds full-length WAVs (up to gigabytes): it goes when the process ends, however it ends (a failed `try` at the
+// top level and `exit` skip the `defer`, `atexit` does not).
+let rootPath = root.path
+atexit { try? FileManager.default.removeItem(atPath: rootPath) }
 
 // MARK: - Fixtures
 
@@ -250,7 +254,8 @@ func ladderRender(_ plan: MashupPlan) throws -> (render: MashupRender, gate: Aut
 func ladderRequest(_ name: String, maxRetries: Int = 4, lead: SynthSong = ladderLead, guest: SynthSong = ladderGuest) throws -> MashupRunnerRequest {
     var o = baseOptions
     o.maxRetries = maxRetries
-    return try request(name, options: o, first: try runnerSong(lead), second: try runnerSong(guest))
+    // One work folder per pair: the stems and analyses are written once and the cache serves every later run of the pair.
+    return try request(name, options: o, work: root.appendingPathComponent("ladder-work-\(lead.analysis.id)-\(guest.analysis.id)"), first: try runnerSong(lead), second: try runnerSong(guest))
 }
 func rms(_ x: [Float], from t0: Double, to t1: Double) -> Double {
     let a = max(Int(t0 * 44_100), 0), b = min(Int(t1 * 44_100), x.count)
@@ -284,7 +289,7 @@ if want("ladder") {
     let p2 = try ladderPlan(s2)
     check("step dropFailingTurn: one guest turn left (the other, unchanged), nobody singing from the guest in the dropped span, and it keeps step 1's change",
           p2.turns.count == 1 && p2.turns[0].leadBlock == base.turns[0].leadBlock && p2.turns[0].guestBlocks == base.turns[0].guestBlocks && p2.backgroundLayers.isEmpty
-          && p2.sections.indices.allSatisfy { i in p2.sections[i].singer == (base.turns[0].leadBlock..<(base.turns[0].leadBlock + base.turns[0].guestBlocks.count)).contains(i) ? "guest" : nil }
+          && p2.sections.indices.allSatisfy { i in p2.sections[i].singer == ((base.turns[0].leadBlock..<(base.turns[0].leadBlock + base.turns[0].guestBlocks.count)).contains(i) ? "guest" : nil) }
           && p2.safer?.droppedTurns == [1] && p2.safer?.storyIndexes == [0])
     check("step dropFailingTurn: nothing else in the plan moved (ending, peak, bar, tempo, key)",
           p2.ending.mode == base.ending.mode && p2.ending.outputEnd == base.ending.outputEnd && (p2.peak == nil) == (base.peak == nil) && p2.barSeconds == base.barSeconds && p2.settings.guestSemis == base.settings.guestSemis)
@@ -435,11 +440,17 @@ if want("ladder") {
               "placed \(placed), dropped \(dropped)")
         check("real failure: the passing render is clean at the dropped turn (gate passes: silence, clicks, loudness jump, peaks)", result.finalGate.passed && result.attempts[1].glitches.passed)
         print(result.finalGate.text)
+        try? FileManager.default.removeItem(at: root.appendingPathComponent("ladder-work-\(rl.analysis.id)-\(rg.analysis.id)"))
+        try? FileManager.default.removeItem(at: root.appendingPathComponent("ladder-real-out"))
     }
     do {
         let c = Counter()
         let result = try MashupEngineRunner.runBlocking(try ladderRequest("ladder-pass"), stages: ladderStages(c))
         check("ladder: a pair that passes is rendered once with the default plan, untouched", result.outcome == .passed && result.attempts.count == 1 && c["render"] == 1 && result.plan.safer == nil && result.attempts[0].step == nil && planDistance(result.plan, base) == 0)
+    }
+    // Nothing of the ladder's full-length files is needed past here.
+    for name in (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [] where name.hasPrefix("ladder-") {
+        try? FileManager.default.removeItem(at: root.appendingPathComponent(name))
     }
 }
 
