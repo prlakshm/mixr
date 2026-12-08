@@ -258,6 +258,25 @@ nonisolated struct MashupEditPoint: Codable, Sendable, Equatable {
     var rule: Int
 }
 
+/// What a safer-plan step changed in this plan, and why. Absent (nil, and not encoded) on every default plan, so older plan
+/// JSON decodes and a plan made without the safer options is bit-for-bit what it was.
+nonisolated struct MashupSaferRecord: Codable, Sendable, Equatable {
+    /// "oneVoice", "dropFailingTurn", "switchWholePair" or "continuousPlacement"; nil when the options were set by hand.
+    var step: String?
+    /// Why the step was taken (the failure it answers), written by the caller.
+    var why: String
+    /// Story index (the planner's own turn list for this style, before any drop) of every turn the plan keeps, in order.
+    var storyIndexes: [Int]
+    /// Story indexes of the turns left out.
+    var droppedTurns: [Int]
+    /// Story indexes of the turns whose edges were made a clean change of hands (no two voices together).
+    var cleanedTurns: [Int]
+    /// The background voice under the last chorus was left out (it would have been planned).
+    var removedLayer: Bool
+    /// Whole records trade places because the step forced it; the planner would have layered.
+    var styleForced: Bool
+}
+
 nonisolated struct MashupPlan: Codable, Sendable {
     var settings: MashupAutoSettings
     /// Output bar length, seconds.
@@ -279,6 +298,33 @@ nonisolated struct MashupPlan: Codable, Sendable {
     var guestLabels: [MashupLabel]
     var sectionConfidence: [Double]
     var gridConfidence: [Double]
+    /// Set only when a safer-plan option changed something (see `MashupSaferOptions`).
+    var safer: MashupSaferRecord? = nil
+}
+
+/// Options for the retry ladder the engine runner walks when a render fails the quality gate. ALL OFF BY DEFAULT: with the
+/// defaults every plan is exactly what it was without them. Turn indexes are STORY indexes: positions in the planner's own
+/// list of guest turns for the style being planned, before anything is left out (`MashupSaferRecord.storyIndexes` says which
+/// of them a plan kept). The sets are only meaningful for the style they were measured in.
+nonisolated struct MashupSaferOptions: Sendable, Equatable {
+    /// Step 1 `oneVoice`: no second voice under the last chorus (the background layer is left out), and the turns in
+    /// `cleanHandoffs` change hands cleanly.
+    var oneVoice = false
+    /// Turns whose edges lose their chorus-over-chorus overlap: the lead's voice leaves, then the guest's arrives. Empty: none.
+    var cleanHandoffs: Set<Int> = []
+    /// Step 2 `dropFailingTurn`: these turns are not planned. The lead plays through their span from its own source, in order.
+    var droppedTurns: Set<Int> = []
+    /// Step 3 `switchWholePair`: whole records trade places (no layers); every turn's edges are clean.
+    var forceSwitch = false
+    /// Step 4 `continuousPlacement`: the lead whole, no second voice under it, the guest only in `keptTurns`.
+    var continuous = false
+    /// With `continuous`: the only turns planned (nil: all of them).
+    var keptTurns: Set<Int>? = nil
+    /// Which ladder step asked for this, and why; copied into the plan's record.
+    var step: String? = nil
+    var why = ""
+
+    var isDefault: Bool { self == MashupSaferOptions() }
 }
 
 nonisolated enum MashupPlannerError: Error, Equatable {
@@ -336,9 +382,12 @@ nonisolated enum MashupPlanner {
         /// Key moves whose score is within this of the best are a tie, settled by a fixed rule (Python KEY_TIE,
         /// MIXR_KEY_TIE=0 switches it off). The MashupAuto1 fixtures were produced with 0.
         var keyTie: Double = MashupPlanner.keyTie
+        /// The runner's retry ladder after a failed quality gate. Off by default.
+        var safer = MashupSaferOptions()
         init(leadOverride: String? = nil, voiceDrivenEnding: Bool = true, rendererLeadSeconds: Double = MashupPlanner.signalsmithLeadSeconds,
              teaserGuard: Bool = true, finalGuard: Bool = true, entryGuard: Bool = true, firstPickedLeads: Bool = false,
-             keyTie: Double = MashupPlanner.keyTie) {
+             keyTie: Double = MashupPlanner.keyTie, safer: MashupSaferOptions = MashupSaferOptions()) {
+            self.safer = safer
             self.leadOverride = leadOverride
             self.voiceDrivenEnding = voiceDrivenEnding
             self.rendererLeadSeconds = rendererLeadSeconds
@@ -931,9 +980,11 @@ nonisolated enum MashupPlanner {
         -> (settings: MashupAutoSettings, lead: MashupSongShape, guest: MashupSongShape) {
         var A = try shape(a, options: options), B = try shape(b, options: options)
         // 1. Layer or switch (rule 29).
-        let st = chooseStyle(A, B)
-        // 2. Lead (rule 30). An ear note may override.
+        var st = chooseStyle(A, B)
+        // 2. Lead (rule 30). An ear note may override. The lead is chosen on the style the planner picked: a safer step that
+        // forces whole records to trade places does not change who leads.
         let (swapLead, automaticBecause) = leadSwap(A, B, style: st.style)
+        if options.safer.forceSwitch && st.style != .switchRecords { st.style = .switchRecords; st.because = "safer" }
         var leadBecause = automaticBecause
         let automaticLead = swapLead ? B.song.id : A.song.id
         if swapLead && !options.firstPickedLeads { swap(&A, &B) }
@@ -1003,6 +1054,7 @@ nonisolated enum MashupPlanner {
                 ? "switch: both songs carry the same artist tag, so the voices blur"
                 : "switch: the voices blur (timbre distance \(fmt(st.voiceDistance ?? 0)) < 0.5)"
         case "tempo": styleReason = "switch: the tempos are \(fmt(st.stretch * 100))% from their meeting point (> 11%)"
+        case "safer": styleReason = "switch: a safer-plan step trades whole records instead of layering the voices (the planner chose layer)"
         default:
             styleReason = "layer: grids trusted, "
                 + (st.voiceBasis == .artist ? "voices distinct (different artist tags)"
@@ -1260,7 +1312,16 @@ nonisolated enum MashupPlanner {
         let fin = lab0.firstIndex(of: .final) ?? n
         let nf = lab0.filter { $0 == .final }.count
         n = min(n, endIndex(Array(lab0[0..<n]), (0..<n).map { blockEnergy(ls, lead.barOf($0), 4 * lead.per) }))
-        let plan = story(job, lead: lead, guest: guest).filter { $0.0 < n }
+        // The planner's own turn list. A safer step may leave turns out; everything that decides what ELSE the plan holds (the
+        // peak moment, the ending, where a background voice could go) is read off this whole list, so leaving a turn out
+        // changes that turn and nothing else.
+        let fullStory = story(job, lead: lead, guest: guest).filter { $0.0 < n }
+        let safer = options.safer
+        let keptStory = fullStory.indices.filter { i in
+            !safer.droppedTurns.contains(i) && (!safer.continuous || safer.keptTurns?.contains(i) ?? true)
+        }
+        let plan = keptStory.map { fullStory[$0] }
+        let runsAll = fullStory.map { ($0.0, $0.0 + $0.1.count) }
         let runs = plan.map { ($0.0, $0.0 + $0.1.count) }
         let switching = job.style == .switchRecords
         if !switching {  // the band stays up under every turn, so a verse slot never sags
@@ -1285,7 +1346,9 @@ nonisolated enum MashupPlanner {
         let target = median(chorusLevels)
         let leadInSeconds = bar
         var turns: [MashupTurn] = []
+        var cleanedTurns: [Int] = []
         for (idx, (k, gsBlocks)) in plan.enumerated() {
+            let storyIndex = keptStory[idx]
             let r = gsBlocks.count
             var P = idx == 0 ? 4 : 2
             while P > 0 && guest.barOf(gsBlocks[0]) < P * guest.per { P -= 1 }
@@ -1316,8 +1379,15 @@ nonisolated enum MashupPlanner {
             let lv = loudness(gs, clipB, g0, min(g1, clipB.frames))
             let gainDb = max(-8, min(8, target - lv))
             let ke = min(k + r, n - 1)
-            let cocIn = lab0[k].isChorus && guest.labels[gsBlocks[0]].isChorus
-            let cocOut = lab0[ke].isChorus && guest.labels[gsBlocks[r - 1]].isChorus
+            var cocIn = lab0[k].isChorus && guest.labels[gsBlocks[0]].isChorus
+            var cocOut = lab0[ke].isChorus && guest.labels[gsBlocks[r - 1]].isChorus
+            // A safer step: a clean change of hands. The lead's voice leaves at the line end and the guest's arrives; the two
+            // are never together under a chorus.
+            var cleaned = false
+            if safer.forceSwitch || (safer.oneVoice && safer.cleanHandoffs.contains(storyIndex)) {
+                if cocIn || cocOut { cleaned = true; cleanedTurns.append(storyIndex) }
+                cocIn = false; cocOut = false
+            }
             let fit = score(voice: gs.fineChroma, harmony: ls.fineChroma, vi: guest.barOf(gsBlocks[0]), vper: guest.per, vshift: job.guestSemis,
                             ii: lead.barOf(k), iper: lead.per, ishift: job.leadSemis, n: 4 * r)
             let conf = min(lead.sectionConfidence, guest.sectionConfidence, tin!.2, tout!.2)
@@ -1328,6 +1398,7 @@ nonisolated enum MashupPlanner {
                 note: MashupDecisionNote(
                     reason: "guest blocks \(gsBlocks) over lead block \(k): in at a \(tin!.1) end, out at a \(tout!.1) end"
                         + (cocIn || cocOut ? "; chorus over chorus overlaps" : "; clean handoffs (rule 18)")
+                        + (cleaned ? " (a safer-plan step made the change of hands clean: no two voices together)" : "")
                         + "; voice level \(fmt(lv)) LUFS vs lead chorus \(fmt(target))",
                     confidence: conf)))
         }
@@ -1338,7 +1409,7 @@ nonisolated enum MashupPlanner {
         }
         // The other song underneath (BG below the front voice), under the last chorus. No early layer (rule 33).
         var layers: [MashupLayer] = []
-        let used = Set(plan.flatMap(\.1))
+        let used = Set(fullStory.flatMap(\.1))
         func background(_ at: Int, _ r: Int, _ pool: [Int], _ why: String) {
             guard !pool.isEmpty else { return }
             func fit(_ c: Int) -> (consonance: Double, sour: Double) {
@@ -1353,10 +1424,10 @@ nonisolated enum MashupPlanner {
                                                                confidence: min(lead.sectionConfidence, guest.sectionConfidence))))
             for d in 0..<r where at + d < seq.count { seq[at + d].layer = "guest" }
         }
-        let firstB = plan.first { $0.0 >= fin }?.0 ?? (fin + nf)
+        let firstB = fullStory.first { $0.0 >= fin }?.0 ?? (fin + nf)
         var spots = fin + 1 < firstB ? Array((fin + 1)..<firstB) : []
         if spots.isEmpty {
-            spots = Array((fin + nf / 2)..<max(fin + nf, fin + nf / 2)).filter { k in !runs.contains { $0.0 <= k && k < $0.1 } }
+            spots = Array((fin + nf / 2)..<max(fin + nf, fin + nf / 2)).filter { k in !runsAll.contains { $0.0 <= k && k < $0.1 } }
         }
         spots = spots.filter { $0 < n }
         if !spots.isEmpty && nf >= 2 && !switching {
@@ -1365,9 +1436,15 @@ nonisolated enum MashupPlanner {
             let fresh = all.filter { c in !(0..<r).contains { used.contains(c + $0) } }
             background(spots[0], r, fresh.isEmpty ? all : fresh, "under the last chorus")
         }
+        // A safer step: one voice in front, nobody underneath.
+        let removedLayer = (safer.oneVoice || safer.continuous) && !layers.isEmpty
+        if safer.oneVoice || safer.continuous {
+            layers = []
+            for i in seq.indices { seq[i].layer = nil }
+        }
         // Peak moment, once (rule 21).
         var peak: MashupPeak? = nil
-        let nearFinal = runs.contains { r in [fin - 1, fin].contains { r.0 <= $0 && $0 < r.1 } }
+        let nearFinal = runsAll.contains { r in [fin - 1, fin].contains { r.0 <= $0 && $0 < r.1 } }
         if fin < n && !nearFinal && ls.hooks.count >= 2 && gs.hooks.count >= 2 {
             var cand = linesB.filter { $0.anchor && 1.0 <= $0.end - $0.start && $0.end - $0.start <= 4.0 }.map { ($0.start, $0.end) }
             if cand.isEmpty { cand = gs.hooks.map { ($0, $0 + 2.5) } }
@@ -1391,14 +1468,19 @@ nonisolated enum MashupPlanner {
         let ending = endingDecision(EndingContext(
             song: ls, sourceStart: srcLead0, sourceEnd: srcLead0 + 4 * Double(n) * bar * rateLead,
             finalStart: finalBlock.map { ls.t(lead.barOf($0)) }, rate: rateLead, bar: bar,
-            bodyStart: T0, bodyEnd: Double(introBars + 4 * n) * bar, turnEnds: turns.map(\.plannedOut)),
+            bodyStart: T0, bodyEnd: Double(introBars + 4 * n) * bar,
+            turnEnds: fullStory.map { T0 + Double(4 * ($0.0 + $0.1.count)) * bar }),
             voiceDriven: options.voiceDrivenEnding)
         let guestBars = plan.reduce(0) { $0 + 4 * $1.1.count }
         return MashupPlan(settings: job, barSeconds: bar, rates: [rateLead, rateGuest], blockCount: n, turns: turns, sections: seq,
                           backgroundLayers: layers, peak: peak, ending: ending, editPoints: editPoints(bar: bar, ending: ending), teaserBars: P,
                           guestShare: Double(guestBars) / Double(4 * n), guestLabels: guest.labels,
                           sectionConfidence: [lead.sectionConfidence, guest.sectionConfidence],
-                          gridConfidence: [ls.gridConfidence, gs.gridConfidence])
+                          gridConfidence: [ls.gridConfidence, gs.gridConfidence],
+                          safer: safer.isDefault ? nil : MashupSaferRecord(
+                            step: safer.step, why: safer.why, storyIndexes: keptStory,
+                            droppedTurns: fullStory.indices.filter { !keptStory.contains($0) }, cleanedTurns: cleanedTurns,
+                            removedLayer: removedLayer, styleForced: job.switchBecause == "safer"))
     }
 
     /// Microfade on each side of a hard, downbeat-aligned loop seam (rule 26).

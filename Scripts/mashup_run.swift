@@ -125,9 +125,9 @@ struct MashupRunCLI {
         print("plan: lead \(p.settings.lead), guest \(p.settings.guest), \(p.settings.style.rawValue), \(p.settings.bpm) bpm, key moves \(p.settings.guestSemis)/\(p.settings.leadSemis), \(p.turns.count) turns, ending \(p.ending.mode.rawValue)")
         for a in result.attempts {
             print("attempt \(a.index + 1): gate \(a.gate.passed ? "PASS" : "FAIL"), glitch checks \(a.glitches.passed ? "PASS" : "FAIL")  (render \(String(format: "%.1f", a.renderSeconds)) s)")
-            if !a.appliedSteps.isEmpty { print("  applied for the next attempt: \(a.appliedSteps.map(\.rawValue).joined(separator: ", "))") }
-            if !a.unsupportedSteps.isEmpty { print("  unsupported (no option): \(a.unsupportedSteps.map(\.rawValue).joined(separator: ", "))") }
-            if !a.skippedSteps.isEmpty { print("  supported but not applied (retries used up): \(a.skippedSteps.map(\.rawValue).joined(separator: ", "))") }
+            if let step = a.step { print("  safer step: \(step.rawValue) (\(a.stepReason))") }
+            for n in a.notApplicable { print("  not applicable: \(n.step.rawValue) (\(n.reason))") }
+            if result.attempts.count > 1 { print(a.gate.text) }
         }
         let last = result.attempts[result.attempts.count - 1]
         print(last.gate.text)

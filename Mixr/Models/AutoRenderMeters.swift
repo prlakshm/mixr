@@ -541,6 +541,8 @@ nonisolated enum AutoRenderMeters {
         /// Median front − under level (dB) inside each declared layer that
         /// has > 5 blocks of both voices active (nil entries skipped).
         var layerGaps: [Double]
+        /// Start time (s) of every 50 ms block counted in `competingSeconds`, in order. A report of where, not a measurement.
+        var competingTimes: [Double] = []
     }
 
     /// One-voice-in-front metrics (gate_metrics.py `competing_s`,
@@ -595,7 +597,8 @@ nonisolated enum AutoRenderMeters {
             competingSeconds: competing,
             frontChangesPerMinute: Double(changes) / (mixDurationSeconds / 60),
             overlapPerHandoff: perHandoff,
-            layerGaps: gaps
+            layerGaps: gaps,
+            competingTimes: compete.indices.filter { compete[$0] }.map { Double($0) * voiceBlockSeconds }
         )
     }
 

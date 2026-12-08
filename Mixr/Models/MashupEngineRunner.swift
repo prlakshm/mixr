@@ -7,11 +7,14 @@ import Foundation
 //   separate (4 stems) -> beat grid -> song analysis      per song, one song after the other, cached
 //   plan (MashupPlanner, first song leads) -> render (MashupRenderer) -> quality gate (+ glitch checks)
 //
-// with a bounded retry loop: when the gate fails, `Report.saferPlan` names what to try instead, and the runner applies
-// the steps for which the planner or renderer ALREADY has an option, at most `maxRetries` (2) times. A step with no
-// option is recorded as unsupported on the attempt; nothing is invented. Today none of the five steps has an option
-// (see `MashupSaferPlanMapping.shipping`), so a gate failure ends after the first render: the caller sees `gateFailed`
-// with the attempt, its failures and the unsupported steps.
+// with a bounded retry ladder: when the gate fails, the plan is changed by these steps, in this order, least musical change
+// first, re-rendered and re-gated each time, stopping at the first that passes (each step keeps the ones before it):
+//   1 oneVoice          no second voice under the last chorus; the failing handoff is a clean change of hands
+//   2 dropFailingTurn   the guest turn that fails is left out (the lead plays through its span)
+//   3 switchWholePair   whole records trade places instead of layering; no overlapping edges anywhere
+//   4 continuousPlacement  the lead whole, the guest only in turns that showed no failure
+// A step that would change nothing for this plan is recorded as not applicable and uses no render. If nothing passes the
+// outcome stays `gateFailed`; the caller falls back. The plan records the step used and why (`MashupPlan.safer`).
 //
 // The runner never decides what the app shows on `gateFailed`. It returns the mix and the reports either way.
 //
@@ -98,22 +101,9 @@ nonisolated struct MashupRunnerSong: Sendable {
     var barStarts: [Double]? = nil
 }
 
-/// What to try for a failed gate check, in terms of options the planner and renderer have today.
-nonisolated struct MashupSaferPlanMapping: Sendable {
-    nonisolated struct Adjustment: Sendable {
-        var planner: (@Sendable (inout MashupPlanner.Options) -> Void)? = nil
-        var renderer: (@Sendable (inout MashupRenderer.Options) -> Void)? = nil
-    }
-    /// nil: no option does this today.
-    var adjustment: @Sendable (AutoRenderQualityGate.SaferPlanStep) -> Adjustment?
-
-    /// What ships. Checked against MashupPlanner.Options and MashupRenderer.Options on 2026-12-06:
-    ///   reduceGain              the master picks its own headroom gain and loudness step; no option sets a lower bus gain
-    ///   continuousPlacement     no option removes cuts or turns
-    ///   fewerHandoffs           no option lengthens turns
-    ///   switchInsteadOfLayer    the style (layer or switch) is the planner's decision from the analysis; no override
-    ///   playRecordEnding        `voiceDrivenEnding` and `voiceNeverCut` already default on; there is nothing stronger
-    static let shipping = MashupSaferPlanMapping { _ in nil }
+/// The retry ladder, in the order the runner walks it.
+nonisolated enum MashupSaferStep: String, Sendable, CaseIterable {
+    case oneVoice, dropFailingTurn, switchWholePair, continuousPlacement
 }
 
 nonisolated struct MashupRunnerOptions: Sendable {
@@ -123,9 +113,8 @@ nonisolated struct MashupRunnerOptions: Sendable {
         return o
     }()
     var renderer = MashupRenderer.Options()
-    /// At most 2 (larger values are clamped).
-    var maxRetries = 2
-    var saferPlan = MashupSaferPlanMapping.shipping
+    /// At most 4, one per ladder step (larger values are clamped).
+    var maxRetries = 4
     /// The riser sound effect (mono or stereo, 44.1 kHz). nil renders without one.
     var riser: [[Float]]? = nil
     /// 24-bit PCM, as the prototype writes its renders; or 32-bit float.
@@ -164,12 +153,13 @@ nonisolated struct MashupRunnerAttempt: Sendable {
     var renderSeconds: Double
     /// Names of the glitch checks that failed (they have no safer-plan step).
     var failedGlitchChecks: [String]
-    /// Steps the gate asked for that an option supports, applied to the next attempt.
-    var appliedSteps: [AutoRenderQualityGate.SaferPlanStep]
-    /// Steps the gate asked for that no option supports: recorded, not acted on.
-    var unsupportedSteps: [AutoRenderQualityGate.SaferPlanStep]
-    /// Steps an option supports but that were not applied because the retries were used up.
-    var skippedSteps: [AutoRenderQualityGate.SaferPlanStep] = []
+    /// The ladder step this attempt was planned with (nil: the default plan) and why.
+    var step: MashupSaferStep? = nil
+    var stepReason: String = ""
+    /// Steps passed over before this attempt because they would have changed nothing, with the reason.
+    var notApplicable: [(step: MashupSaferStep, reason: String)] = []
+    /// The gate's report as text, for the record.
+    var gateText: String { gate.text }
     var passed: Bool { gate.passed && glitches.passed }
 }
 
@@ -240,8 +230,13 @@ nonisolated enum MashupEngineRunner {
         var attempts: [MashupRunnerAttempt] = []
         var lastRender: MashupRenderReport? = nil
         let mixURL = request.outputDirectory.appendingPathComponent("\(request.mixName).wav")
-        let retries = max(0, min(2, options.maxRetries))
-        for index in 0...retries {
+        let retries = max(0, min(MashupSaferStep.allCases.count, options.maxRetries))
+        var nextStep = 0
+        var stepUsed: MashupSaferStep? = nil
+        var stepWhy = ""
+        var skipped: [(step: MashupSaferStep, reason: String)] = []
+        while true {
+            let index = attempts.count
             guard let lead = prepared.first(where: { $0.analysis.id == plan.settings.lead }), let guest = prepared.first(where: { $0.analysis.id == plan.settings.guest }) else {
                 throw MashupRunnerError(stage: .plan, song: nil, reason: "the plan names songs (\(plan.settings.lead), \(plan.settings.guest)) the run does not have")
             }
@@ -262,32 +257,116 @@ nonisolated enum MashupEngineRunner {
             lastRender = render.report
 
             var attempt = MashupRunnerAttempt(index: index, plan: plan, gate: gate, glitches: glitches, renderSeconds: renderSeconds,
-                                              failedGlitchChecks: glitches.checks.filter { !$0.passed }.map(\.name), appliedSteps: [], unsupportedSteps: [])
-            var plannerChanges: [@Sendable (inout MashupPlanner.Options) -> Void] = []
-            var rendererChanges: [@Sendable (inout MashupRenderer.Options) -> Void] = []
-            var supported: [AutoRenderQualityGate.SaferPlanStep] = []
-            for step in (attempt.passed ? [] : gate.saferPlan) {
-                if let adjustment = options.saferPlan.adjustment(step) {
-                    supported.append(step)
-                    if let p = adjustment.planner { plannerChanges.append(p) }
-                    if let r = adjustment.renderer { rendererChanges.append(r) }
-                } else {
-                    attempt.unsupportedSteps.append(step)
-                }
-            }
-            // An identical re-render would fail the same way, so a retry needs at least one supported step.
-            let retry = !attempt.passed && index < retries && !supported.isEmpty
-            if retry { attempt.appliedSteps = supported } else { attempt.skippedSteps = supported }
+                                              failedGlitchChecks: glitches.checks.filter { !$0.passed }.map(\.name))
+            attempt.step = stepUsed; attempt.stepReason = stepWhy; attempt.notApplicable = skipped
             attempts.append(attempt)
-            guard retry else { break }
-            for change in plannerChanges { change(&options.planner) }
-            for change in rendererChanges { change(&options.renderer) }
-            if !plannerChanges.isEmpty { plan = try session.timed(.plan, nil) { try stages.plan(analyses[0], analyses[1], options.planner) } }
+            skipped = []
+            // The ladder answers a failed gate; a glitch-check failure alone has no step.
+            guard !gate.passed, index < retries else { break }
+
+            // The next step that changes this plan.
+            let located = locateFailures(plan: plan, gate: gate)
+            let why = "gate failed: " + gate.failures.map(\.id.rawValue).joined(separator: ", ")
+                + (located.isEmpty ? "" : "; located at story turn \(located.sorted().map(String.init).joined(separator: ", "))")
+            var adopted = false
+            while nextStep < MashupSaferStep.allCases.count {
+                let step = MashupSaferStep.allCases[nextStep]
+                nextStep += 1
+                var candidate = options.planner
+                var safer = candidate.safer
+                safer.step = step.rawValue; safer.why = why
+                switch step {
+                case .oneVoice:
+                    safer.oneVoice = true
+                    safer.cleanHandoffs.formUnion(located.filter { story in
+                        guard let pos = plan.safer?.storyIndexes.firstIndex(of: story) ?? (story < plan.turns.count ? story : nil) else { return false }
+                        return plan.turns[pos].overlapIn || plan.turns[pos].overlapOut
+                    })
+                case .dropFailingTurn:
+                    guard !located.isEmpty else { skipped.append((step, "no failure could be located to one guest turn")); continue }
+                    safer.droppedTurns.formUnion(located)
+                case .switchWholePair:
+                    safer.forceSwitch = true
+                    if plan.settings.style != .switchRecords { safer.droppedTurns = []; safer.cleanHandoffs = [] }  // story indexes belong to one style
+                case .continuousPlacement:
+                    let all = Set(storyIndexes(plan))
+                    let kept = all.subtracting(located)
+                    guard !kept.isEmpty else { skipped.append((step, "no guest turn passes on its own")); continue }
+                    safer.continuous = true
+                    safer.keptTurns = kept
+                }
+                candidate.safer = safer
+                let next = try session.timed(.plan, nil) { try stages.plan(analyses[0], analyses[1], candidate) }
+                if next.turns.isEmpty { skipped.append((step, "it would leave no guest turn")); continue }
+                if comparable(next) == comparable(plan) { skipped.append((step, "it changes nothing in this plan")); continue }
+                options.planner = candidate
+                plan = next
+                stepUsed = step; stepWhy = why
+                adopted = true
+                break
+            }
+            if !adopted {
+                attempts[attempts.count - 1].notApplicable += skipped  // recorded on the last attempt: nothing was left to try
+                break
+            }
         }
 
         let last = attempts[attempts.count - 1]
         return MashupRunnerResult(outcome: last.passed ? .passed : .gateFailed, mixURL: mixURL, plan: last.plan, renderReport: lastRender!, attempts: attempts,
                                   timings: session.timings, peakFootprintBytes: MashupMemory.footprint().peak, totalSeconds: Date().timeIntervalSince(started), analyses: analyses)
+    }
+
+    // MARK: Locating a failure
+
+    /// Story indexes of the plan's turns, in plan order.
+    static func storyIndexes(_ plan: MashupPlan) -> [Int] { plan.safer?.storyIndexes ?? Array(plan.turns.indices) }
+
+    /// The plan without its safer record, as bytes: two plans with equal bytes render alike.
+    private static func comparable(_ plan: MashupPlan) -> Data {
+        var p = plan
+        p.safer = nil
+        let e = JSONEncoder()
+        e.outputFormatting = [.sortedKeys]
+        return (try? e.encode(p)) ?? Data()
+    }
+
+    /// Story indexes of the guest turns the failed checks point at. Handoff overlap names its handoffs (two per turn, in plan
+    /// order); competing voices point at the turn with the most competing seconds near its handoffs; a silent gap, a loudness
+    /// jump or a click is placed in the turn whose clip is playing there. A failure that cannot be placed names no turn.
+    static func locateFailures(plan: MashupPlan, gate: AutoRenderQualityGate.Report) -> Set<Int> {
+        let stories = storyIndexes(plan), bar = plan.barSeconds
+        var out = Set<Int>()
+        func turn(at t: Double) -> Int? {
+            plan.turns.indices.first { i in
+                let tr = plan.turns[i]
+                return t >= tr.clipStart && t <= tr.clipStart + Double(tr.leadInBars + 4 * tr.guestBlocks.count + 3) * bar
+            }
+        }
+        for c in gate.failures {
+            switch c.id {
+            case .handoffOverlap:
+                for (h, v) in c.perHandoff.enumerated() where v > c.limit && h / 2 < plan.turns.count { out.insert(stories[h / 2]) }
+            case .competingVoices:
+                var seconds = [Double](repeating: 0, count: plan.turns.count)
+                for t in c.atTimes {
+                    var best: (Int, Double)? = nil
+                    for (i, tr) in plan.turns.enumerated() {
+                        let d = min(abs(t - tr.handoffIn), abs(t - tr.handoffOut))
+                        if d <= 2 * bar && (best == nil || d < best!.1) { best = (i, d) }
+                    }
+                    if let b = best { seconds[b.0] += AutoRenderMeters.voiceBlockSeconds }
+                }
+                if let m = seconds.max(), m > 0, let i = seconds.firstIndex(of: m) { out.insert(stories[i]) }
+            case .silentGap:
+                if let at = c.atSeconds, let i = turn(at: at + c.measured / 2) { out.insert(stories[i]) }
+            case .loudnessJump:
+                if let at = c.atSeconds, let i = turn(at: at) { out.insert(stories[i]) }
+            case .clicks, .clicksAtEdits:
+                for t in c.atTimes { if let i = turn(at: t) { out.insert(stories[i]) } }
+            default: break
+            }
+        }
+        return out
     }
 
     // MARK: Bookkeeping

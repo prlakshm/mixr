@@ -149,6 +149,13 @@ nonisolated enum AutoRenderQualityGate {
         /// Advisory checks are reported but never fail the gate.
         var blocking: Bool
         var detail: String
+        /// Where the failure was measured, when the check has a place: the start of the longest silent gap, of the largest
+        /// loudness jump. Structured copies of what `detail` prints; they change no measurement and no result.
+        var atSeconds: Double? = nil
+        /// `handoffOverlap`: the competing seconds at each handoff, in the order the input listed the handoffs.
+        var perHandoff: [Double] = []
+        /// `competingVoices` (the start of every 50 ms block where both voices competed) and `clicks` (every click): seconds.
+        var atTimes: [Double] = []
 
         var saferPlan: SaferPlanStep? {
             switch id {
@@ -199,9 +206,9 @@ nonisolated enum AutoRenderQualityGate {
         let duration = fs > 0 ? Double(n) / fs : 0
         var checks: [Check] = []
         func add(_ id: CheckID, _ measured: Double, _ limit: Double, _ passed: Bool,
-                 blocking: Bool = true, _ detail: String) {
+                 blocking: Bool = true, at: Double? = nil, perHandoff: [Double] = [], times: [Double] = [], _ detail: String) {
             checks.append(Check(id: id, measured: measured, limit: limit, passed: passed,
-                                blocking: blocking, detail: detail))
+                                blocking: blocking, detail: detail, atSeconds: at, perHandoff: perHandoff, atTimes: times))
         }
         guard n > 0, fs > 0 else {
             add(.samplePeak, 0, Limits.maxSamplePeak, false, "empty render")
@@ -228,13 +235,13 @@ nonisolated enum AutoRenderQualityGate {
         let jump = AutoRenderMeters.maxAdjacentLoudnessJump(
             channels: ch, sampleRate: fs,
             introSkipSeconds: input.introSkipSeconds, outroSkipSeconds: input.outroSkipSeconds)
-        add(.loudnessJump, jump.maxJumpLU, Limits.maxLoudnessJumpLU, jump.maxJumpLU <= Limits.maxLoudnessJumpLU,
+        add(.loudnessJump, jump.maxJumpLU, Limits.maxLoudnessJumpLU, jump.maxJumpLU <= Limits.maxLoudnessJumpLU, at: jump.atSeconds,
             String(format: "max 3 s jump %.1f LU at %.1f s over %d windows (limit ≤ %.1f)",
                    jump.maxJumpLU, jump.atSeconds, jump.windowLUFS.count, Limits.maxLoudnessJumpLU))
 
         // ── Clicks ──
         let clicks = AutoRenderMeters.clickTimes(channels: ch, sampleRate: fs)
-        add(.clicks, Double(clicks.count), Double(Limits.maxClicks), clicks.count <= Limits.maxClicks,
+        add(.clicks, Double(clicks.count), Double(Limits.maxClicks), clicks.count <= Limits.maxClicks, times: clicks,
             "\(clicks.count) clicks (limit ≤ \(Limits.maxClicks))"
                 + (clicks.isEmpty ? "" : " at " + clicks.prefix(6).map { String(format: "%.3fs", $0) }.joined(separator: " ")))
         if !input.editSeconds.isEmpty {
@@ -257,7 +264,7 @@ nonisolated enum AutoRenderQualityGate {
         let gap = AutoRenderMeters.longestSilentGap(
             channels: ch, sampleRate: fs, floorDB: Limits.silenceFloorDB,
             from: Limits.silenceStartSeconds, to: duration - Limits.silenceEndMarginSeconds)
-        add(.silentGap, gap.seconds, Limits.maxSilentGapSeconds, gap.seconds <= Limits.maxSilentGapSeconds,
+        add(.silentGap, gap.seconds, Limits.maxSilentGapSeconds, gap.seconds <= Limits.maxSilentGapSeconds, at: gap.atSeconds,
             String(format: "longest gap %.2f s at %.2f s (limit ≤ %.2f)", gap.seconds, gap.atSeconds, Limits.maxSilentGapSeconds))
 
         // ── Two voices ──
@@ -266,7 +273,7 @@ nonisolated enum AutoRenderQualityGate {
                 lead: lead, guest: guest, sampleRate: fs, mixDurationSeconds: duration,
                 handoffSeconds: input.handoffSeconds, barSeconds: input.barSeconds, layers: input.layers)
             add(.competingVoices, v.competingSeconds, Limits.maxCompetingSeconds,
-                v.competingSeconds <= Limits.maxCompetingSeconds,
+                v.competingSeconds <= Limits.maxCompetingSeconds, times: v.competingTimes,
                 String(format: "competing %.1f s (limit ≤ %.1f)", v.competingSeconds, Limits.maxCompetingSeconds))
             add(.frontChanges, v.frontChangesPerMinute, Limits.maxFrontChangesPerMinute,
                 v.frontChangesPerMinute <= Limits.maxFrontChangesPerMinute,
@@ -274,7 +281,7 @@ nonisolated enum AutoRenderQualityGate {
             if !v.overlapPerHandoff.isEmpty {
                 let worst = v.overlapPerHandoff.max() ?? 0
                 add(.handoffOverlap, worst, Limits.maxOverlapPerHandoffSeconds,
-                    worst <= Limits.maxOverlapPerHandoffSeconds,
+                    worst <= Limits.maxOverlapPerHandoffSeconds, perHandoff: v.overlapPerHandoff,
                     "overlap per handoff " + v.overlapPerHandoff.map { String(format: "%.1f", $0) }.joined(separator: " ")
                         + String(format: " s (limit ≤ %.1f)", Limits.maxOverlapPerHandoffSeconds))
             }
