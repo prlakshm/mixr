@@ -25,7 +25,10 @@ nonisolated final class BeatTracker {
     /// `modelURL` may be a compiled .mlmodelc or a .mlpackage (compiled on load).
     init(modelURL: URL, computeUnits: MLComputeUnits = .all) throws {
         var url = modelURL
-        if url.pathExtension != "mlmodelc" { url = try MLModel.compileModel(at: url) }
+        let compiledHere = url.pathExtension != "mlmodelc"
+        if compiledHere { url = try MLModel.compileModel(at: url) }
+        // compileModel writes a 20 MB copy into the temporary folder on every call; it is not needed once loaded.
+        defer { if compiledHere { try? FileManager.default.removeItem(at: url) } }
         let configuration = MLModelConfiguration()
         configuration.computeUnits = computeUnits
         model = try MLModel(contentsOf: url, configuration: configuration)
