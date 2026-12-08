@@ -22,7 +22,7 @@ xcrun swiftc -O -parse-as-library -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
   "$ROOT/Mixr/Models/MashupRenderChecks.swift" \
   "$ROOT/Mixr/Models/AutoRenderMeters.swift" \
   "$ROOT/Mixr/Models/AutoRenderQualityGate.swift" \
-  "$ROOT/DevTests/Support/MashupWAV.swift" \
+  "$ROOT/Mixr/Models/MashupWAV.swift" \
   "$ROOT/Scripts/mashup_render.swift" \
   "$WORK/shim.o" -lc++ -framework Accelerate -o "$OUT"
 echo "built $OUT"

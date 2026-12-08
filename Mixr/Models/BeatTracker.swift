@@ -1,23 +1,26 @@
 import CoreML
 import Foundation
 
-struct BeatTrackerResult {
+nonisolated struct BeatTrackerResult {
     var beats: [Double]
     var downbeats: [Double]
     var grid: BarGrid
 }
 
-enum BeatTrackerError: Error { case modelMissing, badOutput(String) }
+nonisolated enum BeatTrackerError: Error { case modelMissing, badOutput(String) }
 
 /// Beats, downbeats and a constant-tempo bar grid from PCM, with the beat_this network (final0, MIT)
 /// converted to Core ML. Everything around the network is Swift: resampling, log-mel, 1500-frame
 /// chunking with a 6-frame border, peak picking and the bar-grid fit. No network access.
-final class BeatTracker {
+nonisolated final class BeatTracker {
     static let chunkFrames = 1500
     static let borderFrames = 6
     static let modelName = "BeatThis-w8"
 
     private let model: MLModel
+    /// Run the network on one 1500-frame chunk at a time instead of on all chunks as one batch (less memory).
+    /// On by default: same beats, downbeats and bars as the batch on every song measured, peak 641 MB against 1388 MB.
+    var oneChunkAtATime = true
 
     /// `modelURL` may be a compiled .mlmodelc or a .mlpackage (compiled on load).
     init(modelURL: URL, computeUnits: MLComputeUnits = .all) throws {
@@ -57,7 +60,7 @@ final class BeatTracker {
         var starts = Array(stride(from: -border, to: total - border, by: size - 2 * border))
         if total > size - 2 * border { starts[starts.count - 1] = total - (size - border) }
 
-        let inputs: [MLFeatureProvider] = try starts.map { start in
+        func input(_ start: Int) throws -> MLFeatureProvider {
             let array = try MLMultiArray(shape: [1, NSNumber(value: size), NSNumber(value: bins)], dataType: .float32)
             let pointer = array.dataPointer.bindMemory(to: Float.self, capacity: size * bins)
             pointer.initialize(repeating: 0, count: size * bins)   // zero padding: borders and short pieces
@@ -69,7 +72,8 @@ final class BeatTracker {
             }
             return try MLDictionaryFeatureProvider(dictionary: ["spectrogram": MLFeatureValue(multiArray: array)])
         }
-        let outputs = try model.predictions(fromBatch: MLArrayBatchProvider(array: inputs))
+        // All chunks in one batch keeps every chunk's activations alive at once; one chunk at a time holds one.
+        let batch: MLBatchProvider? = oneChunkAtATime ? nil : try model.predictions(fromBatch: MLArrayBatchProvider(array: try starts.map(input)))
 
         func read(_ output: MLFeatureProvider, _ name: String) throws -> [Float] {
             guard let a = output.featureValue(for: name)?.multiArrayValue else { throw BeatTrackerError.badOutput(name) }
@@ -85,7 +89,7 @@ final class BeatTracker {
         // Later chunks first, so earlier chunks overwrite them where they overlap ("keep first").
         for index in stride(from: starts.count - 1, through: 0, by: -1) {
             let start = starts[index]
-            let output = outputs.features(at: index)
+            let output = try batch?.features(at: index) ?? model.prediction(from: input(start))
             let b = try read(output, "beat"), d = try read(output, "downbeat")
             for i in border..<(size - border) {
                 let frame = start + i

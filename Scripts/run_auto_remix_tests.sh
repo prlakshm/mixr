@@ -10,6 +10,7 @@
 #   Scripts/run_auto_remix_tests.sh gate       # rendered-PCM quality gate + Swift/Python parity
 #   Scripts/run_auto_remix_tests.sh stretch    # time-stretcher (vendored Signalsmith) vs its reference tool; macOS only
 #   Scripts/run_auto_remix_tests.sh mashuprender  # rendered-PCM tests of the mashup renderer on synthetic songs; macOS only
+#   Scripts/run_auto_remix_tests.sh runner     # the mashup engine runner (stems -> plan -> render -> gate) with its models injected; macOS only
 #
 # MIXR_GATE_FIXTURE_DIR=<dir> with `gate` also writes the synthetic fixtures
 # as WAV for Scripts/render_gate_parity.py (the Python oracle).
@@ -81,7 +82,7 @@ MASHUP_RENDER_SOURCES=(
   "$ROOT/Mixr/Models/MashupRenderer.swift"
   "$ROOT/Mixr/Models/MashupRenderChecks.swift"
   "$ROOT/DevTests/MashupRenderFixtures.swift"
-  "$ROOT/DevTests/Support/MashupWAV.swift"
+  "$ROOT/Mixr/Models/MashupWAV.swift"
 )
 
 has_accelerate() {
@@ -184,5 +185,24 @@ if [[ "$WHICH" == "mashuprender" || "$WHICH" == "all" ]]; then
       "${STRETCH_FLAGS[@]}" "${MASHUP_RENDER_SOURCES[@]}"
   else
     echo "Skipping the mashup render harness: it needs Accelerate (macOS)."
+  fi
+fi
+
+# The engine runner: the renderer's sources, the analyzer, the gate and the runner itself. The stem separator and the beat
+# tracker are injected by the harness, so their sources (and Core ML) are not compiled here.
+if [[ "$WHICH" == "runner" || "$WHICH" == "all" ]]; then
+  if has_accelerate; then
+    build_stretch_shim
+    MIXR_SFX_DIR="$ROOT/Mixr/Resources/SFX" \
+      run_standalone_harness "$ROOT/DevTests/MashupEngineRunnerTests.swift" "$BIN_DIR"/mixr_mashup_runner_tests \
+      "${STRETCH_FLAGS[@]}" "${MASHUP_RENDER_SOURCES[@]}" \
+      "$ROOT/Mixr/Models/MashupSongAnalyzer.swift" \
+      "$ROOT/Mixr/Models/MashupConstantQ.swift" \
+      "$ROOT/Mixr/Models/BeatTrackerDSP.swift" \
+      "$ROOT/Mixr/Models/AutoRenderMeters.swift" \
+      "$ROOT/Mixr/Models/AutoRenderQualityGate.swift" \
+      "$ROOT/Mixr/Models/MashupEngineRunner.swift"
+  else
+    echo "Skipping the engine runner harness: it needs Accelerate (macOS)."
   fi
 fi

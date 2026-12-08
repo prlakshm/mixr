@@ -1,15 +1,16 @@
 import Foundation
 
-// Minimal WAV reading and writing for the mashup render tools and tests (DevTests and Scripts only, not the
-// app target): PCM 16, 24 and 32 bit and 32-bit float in, 24-bit PCM or 32-bit float out. Samples come back as
+// Minimal WAV reading and writing for the mashup engine runner, the render tools and the tests (moved from
+// DevTests/Support unchanged except for the isolation keywords): PCM 16, 24 and 32 bit and 32-bit float in,
+// 24-bit PCM or 32-bit float out. Samples come back as
 // planar Float32 in −1…1, scaled as libsndfile does (integer / 2^(bits−1)).
-enum MashupWAV {
-    struct Audio {
+nonisolated enum MashupWAV {
+    nonisolated struct Audio {
         var channels: [[Float]]
         var sampleRate: Double
     }
 
-    enum WAVError: Error {
+    nonisolated enum WAVError: Error {
         case notWAV(String)
         case unsupported(String)
     }
@@ -21,7 +22,7 @@ enum MashupWAV {
 
     /// A WAV file opened for reading a range of frames at a time. The file is mapped, not read: nothing but the
     /// frames asked for is ever in memory as floats.
-    final class Reader: @unchecked Sendable {
+    nonisolated final class Reader: @unchecked Sendable {
         let url: URL
         let sampleRate: Double
         let channelCount: Int
