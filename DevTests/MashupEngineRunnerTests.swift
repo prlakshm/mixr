@@ -446,8 +446,13 @@ if want("ladder") {
     do {
         let c = Counter()
         let result = try MashupEngineRunner.runBlocking(try ladderRequest("ladder-pass"), stages: ladderStages(c))
-        check("ladder: a pair that passes is rendered once with the default plan, untouched", result.outcome == .passed && result.attempts.count == 1 && c["render"] == 1 && result.plan.safer == nil && result.attempts[0].step == nil && planDistance(result.plan, base) < 1e-6,
-              "plan distance \(planDistance(result.plan, base)) (the runner plans from the analysis as stored, which differs from the in-memory one in its last bits)")
+        // The runner plans from the analysis as stored (JSON round trip), so compare with the default plan of that same analysis, exactly.
+        func stored(_ a: MashupSongAnalysis) throws -> MashupSongAnalysis { try JSONDecoder().decode(MashupSongAnalysis.self, from: try JSONEncoder().encode(a)) }
+        var so = MashupPlanner.Options()
+        so.firstPickedLeads = true
+        let storedBase = try MashupPlanner.plan(try stored(ladderLead.analysis), try stored(ladderGuest.analysis), options: so)
+        check("ladder: a pair that passes is rendered once with the default plan, untouched", result.outcome == .passed && result.attempts.count == 1 && c["render"] == 1 && result.plan.safer == nil && result.attempts[0].step == nil && planDistance(result.plan, storedBase) == 0,
+              "plan distance to the stored-analysis default plan \(planDistance(result.plan, storedBase)); to the in-memory one \(planDistance(result.plan, base))")
     }
     // Nothing of the ladder's full-length files is needed past here.
     for name in (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [] where name.hasPrefix("ladder-") {
