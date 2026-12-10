@@ -218,9 +218,10 @@ if want("pass") {
 // under the last chorus, and its default render passes the real gate, so the failures used on it are forced on the real gate's
 // report (a structured check, as the gate reports it) or made in the rendered PCM (a second of silence inside a turn). The second
 // ("real failure") is a switched pair whose own default render FAILS the real gate on silentGap, and passes after step 2.
-// What this suite does not show: a synthetic pair whose own default render fails the real gate on competing voices or handoff
-// overlap (chorus-only guests with overlaps at every edge passed by default), so steps 1, 3 and 4 are shown on plans and PCM
-// quality, and turned into a pass only on forced failures; their effect on real failures is measured on the real pairs.
+// Step 1 now has a real failure too (\"real failure (step 1)\": a guest record mastered far under the lead's). What this suite still does
+// not show: a synthetic pair whose own default render fails the real gate AND whose steps 1 and 2 plans also fail (needed to reach
+// step 3), or whose steps 1-3 fail (step 4); those two steps are shown on plans and PCM quality, and turned into a pass only on forced
+// failures; see the commit message for the measurements behind that.
 print("\n== safer-plan ladder")
 let ladderLead = MashupRenderFixtures.lead("pl1", tail: "o")
 let ladderGuest = MashupRenderFixtures.make(SynthSongSpec(id: "pg1", bpm: 112, pattern: "ivvccccvvccccvvcc", root: 146.83, pitchClass: 2, timbre: 5, seed: 23,
@@ -442,6 +443,31 @@ if want("ladder") {
         print(result.finalGate.text)
         try? FileManager.default.removeItem(at: root.appendingPathComponent("ladder-work-\(rl.analysis.id)-\(rg.analysis.id)"))
         try? FileManager.default.removeItem(at: root.appendingPathComponent("ladder-real-out"))
+    }
+    // Step 1 on a real failure: the layered pair whose guest record is mastered far under the lead's (a fixture, level 0.12 = -18 dB).
+    // The planner raises a guest turn by at most 8 dB, so where the lead steps back to the background level at a chorus-over-chorus
+    // edge the two voices sit within 4 dB of each other for most of the edge: the default render fails competingVoices and
+    // handoffOverlap by itself (measured on this fixture: competing 6.25 s vs 6.0, worst handoff 2.15 s vs 1.5). Step 1 removes the
+    // background voice and makes the edges clean changes of hands, and the whole gate passes. No PCM is edited and no check is injected.
+    do {
+        let rg = MashupRenderFixtures.make(SynthSongSpec(id: "pg1q", bpm: 112, pattern: "ivvccccvvccccvvcc", root: 146.83, pitchClass: 2, timbre: 5, seed: 23,
+                                                        harmonics: [1, 0.2, 0.4, 0.1], level: 0.12))
+        let c = Counter()
+        let result = try MashupEngineRunner.runBlocking(try ladderRequest("ladder-real-s1", lead: ladderLead, guest: rg), stages: ladderStages(c, lead: ladderLead, guest: rg))
+        let a0 = result.attempts[0]
+        let comp = a0.gate.check(.competingVoices), over = a0.gate.check(.handoffOverlap)
+        info("step 1 fixture, default render: competing \(comp?.measured ?? -1) s (limit \(comp?.limit ?? -1)), worst handoff \(over?.measured ?? -1) s (limit \(over?.limit ?? -1))")
+        check("real failure (step 1): the default render fails the real gate on competingVoices (measured over the limit)", comp?.passed == false && (comp?.measured ?? 0) > (comp?.limit ?? 1), comp?.detail ?? "no check")
+        check("real failure (step 1): and on handoffOverlap (a handoff over the limit)", over?.passed == false && (over?.measured ?? 0) > (over?.limit ?? 1), over?.detail ?? "no check")
+        check("real failure (step 1): the default plan is the layered one with a background voice and chorus-over-chorus edges", a0.plan.settings.style == .layer && a0.plan.backgroundLayers.count == 1 && a0.plan.turns.contains { $0.overlapIn || $0.overlapOut })
+        let steps = result.attempts.map { $0.step?.rawValue ?? "-" }
+        check("real failure (step 1): the ladder stops at step 1, one render per attempt", result.outcome == .passed && steps == ["-", "oneVoice"] && c["render"] == 2, "\(steps), renders \(c["render"])")
+        check("real failure (step 1): the plan records step 1 and that it removed the background voice", result.plan.safer?.step == "oneVoice" && result.plan.safer?.removedLayer == true && result.plan.backgroundLayers.isEmpty && Set(result.plan.safer?.cleanedTurns ?? []).isSubset(of: Set(a0.plan.turns.indices)) && result.plan.turns.indices.allSatisfy { i in !(result.plan.safer?.cleanedTurns.contains(i) ?? false) || (!result.plan.turns[i].overlapIn && !result.plan.turns[i].overlapOut) })
+        check("real failure (step 1): the whole real gate passes on the step-1 render (no clipping, silence, clicks, loudness jump, competing voices or overlap)", result.finalGate.passed && result.attempts[1].glitches.passed, result.finalGate.text)
+        print(a0.gate.text)
+        print(result.finalGate.text)
+        try? FileManager.default.removeItem(at: root.appendingPathComponent("ladder-work-\(ladderLead.analysis.id)-\(rg.analysis.id)"))
+        try? FileManager.default.removeItem(at: root.appendingPathComponent("ladder-real-s1-out"))
     }
     do {
         let c = Counter()
