@@ -6,6 +6,7 @@ import Foundation
 // quality gate, or "use the 1.0 Auto arrangement instead", with a short line to show when the gate is the reason.
 //
 //   passed the gate (first try or after a safer step)  -> .mashup
+//   passed the gate but is far shorter than the lead   -> .fallBack(.qualityCheck), with a notice
 //   no attempt passed the gate                         -> .fallBack(.qualityCheck), with a notice
 //   a stage failed (decode, model, disk)               -> .fallBack(.engineError), with a notice
 //   cancelled                                          -> throws CancellationError
@@ -45,8 +46,15 @@ nonisolated enum MashupAutoOutcome: Sendable {
 nonisolated enum MashupAutoService {
     /// `songs` in the order the user picked them: the first one leads. Stems and analyses are cached in `cacheDirectory`
     /// for these two songs only; folders of other songs are removed first (a song's stems take 100 to 200 MB).
+    /// A mashup keeps the song: the mix must run at least this share of the lead song's length. On the six real test
+    /// pairs the share is 0.85 to 1.06. Two songs with no singing came out at 0.39 (the mix ends after the last sung
+    /// line, and there was none past the first minute): that is not a mashup of the songs, so it falls back.
+    static let minimumShareOfLead = 0.6
+    static let keepsTheSongCheck = "keepsTheSong"
+
     static func run(first: MashupAutoSong, second: MashupAutoSong, cacheDirectory: URL, outputDirectory: URL, options: MashupRunnerOptions = MashupRunnerOptions(),
-                    stages: MashupEngineStages, progress: (@Sendable (MashupRunnerProgress) -> Void)? = nil) async throws -> MashupAutoOutcome {
+                    stages: MashupEngineStages, minimumShareOfLead: Double = MashupAutoService.minimumShareOfLead,
+                    progress: (@Sendable (MashupRunnerProgress) -> Void)? = nil) async throws -> MashupAutoOutcome {
         let keys = [first.id.uuidString, second.id.uuidString]
         pruneCache(cacheDirectory, keeping: Set(keys))
         func song(_ s: MashupAutoSong, _ key: String) -> MashupRunnerSong { MashupRunnerSong(audioFile: s.audioFile, key: key, title: s.title, artist: s.artist) }
@@ -57,7 +65,15 @@ nonisolated enum MashupAutoService {
         let mix = outputDirectory.appendingPathComponent("\(request.mixName).wav")
         do {
             let result = try await MashupEngineRunner.run(request, stages: stages, progress: progress)
-            if result.outcome == .passed { return .mashup(result) }
+            if result.outcome == .passed {
+                if let lead = result.analyses.first(where: { $0.id == result.plan.settings.lead }), lead.duration > 0,
+                   let reader = try? MashupWAV.Reader(mix), reader.sampleRate > 0,
+                   Double(reader.frames) / reader.sampleRate < minimumShareOfLead * lead.duration {
+                    try? FileManager.default.removeItem(at: mix)
+                    return .fallBack(.qualityCheck([keepsTheSongCheck]))
+                }
+                return .mashup(result)
+            }
             try? FileManager.default.removeItem(at: mix)
             let last = result.attempts[result.attempts.count - 1]
             return .fallBack(.qualityCheck(last.gate.failures.map(\.id.rawValue) + last.failedGlitchChecks))

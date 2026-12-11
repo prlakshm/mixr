@@ -701,10 +701,10 @@ if want("service") {
     let cache = root.appendingPathComponent("service-cache"), out = root.appendingPathComponent("service-out")
     let stale = cache.appendingPathComponent(UUID().uuidString), other = cache.appendingPathComponent("not-a-song")
     for d in [stale, other] { try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true) }
-    func service(_ first: MashupAutoSong, _ second: MashupAutoSong, _ stages: MashupEngineStages, cancelAtOnce: Bool = false) -> Result<MashupAutoOutcome, Error> {
+    func service(_ first: MashupAutoSong, _ second: MashupAutoSong, _ stages: MashupEngineStages, cancelAtOnce: Bool = false, share: Double = MashupAutoService.minimumShareOfLead) -> Result<MashupAutoOutcome, Error> {
         let box = Box<Result<MashupAutoOutcome, Error>?>(nil), done = DispatchSemaphore(value: 0), options = baseOptions
         let task = Task.detached {
-            do { box.value = .success(try await MashupAutoService.run(first: first, second: second, cacheDirectory: cache, outputDirectory: out, options: options, stages: stages)) } catch { box.value = .failure(error) }
+            do { box.value = .success(try await MashupAutoService.run(first: first, second: second, cacheDirectory: cache, outputDirectory: out, options: options, stages: stages, minimumShareOfLead: share)) } catch { box.value = .failure(error) }
             done.signal()
         }
         if cancelAtOnce { task.cancel() }
@@ -719,6 +719,16 @@ if want("service") {
     } else { check("service: a passing pair comes back as a mashup", false) }
     check("service: folders of other songs are removed from the cache, anything else is left alone", !FileManager.default.fileExists(atPath: stale.path) && FileManager.default.fileExists(atPath: other.path))
     if case .success(.mashup(let r)) = service(b, a, serviceStages()) { check("service: picked the other way round, the other song leads", r.plan.settings.lead == b.id.uuidString) } else { check("service: the swapped pair comes back as a mashup", false) }
+
+    // A mix that passes every audio check but runs far shorter than the lead song is not a mashup of the songs.
+    do {
+        let had = mixes()
+        if case .success(let outcome) = service(a, b, serviceStages(), share: 5), case .fallBack(.qualityCheck(let names)) = outcome {
+            check("service: a passing mix far shorter than the lead song falls back (keeps the song), with a notice, and its file is deleted",
+                  names == [MashupAutoService.keepsTheSongCheck] && outcome.notice != nil && mixes() == had, "\(names), \(had) -> \(mixes()) mixes")
+        } else { check("service: a passing mix far shorter than the lead song falls back", false) }
+        check("service: the limit is 0.6 of the lead, under every real test pair (0.85 to 1.06)", MashupAutoService.minimumShareOfLead == 0.6)
+    }
 
     let before = mixes()
     var failing = serviceStages()

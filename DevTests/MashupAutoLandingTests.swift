@@ -92,5 +92,26 @@ do {
     check("landing", false, "\(error)")
 }
 
+// MARK: - 3. An export stops where the last audible clip ends
+
+do {
+    // 48 timeline units is a song's placeholder length here; the mix is shorter than the two muted songs under it.
+    let a = song("First"), b = song("Second")
+    let landed = MashupAutoLanding.land(mix: URL(fileURLWithPath: "/tmp/m.wav"), seconds: 20, bpm: 120, color: .red, first: a, second: b, in: [a, b])
+    let songEnd = MixrTimeline.seconds(fromUnits: 48)
+    check("fixture: the muted songs run longer than the mix", songEnd > 20.5, "\(songEnd) s")
+    check("the old length (every clip, muted or not) is the longer song's: an export would end in silence",
+          abs(MixrTimeline.remixDurationSeconds(tracks: landed) - songEnd) < 1e-6)
+    check("the export length is the mix's: muted songs add nothing", abs(MixrTimeline.audibleDurationSeconds(tracks: landed) - 20) < 1e-6,
+          "\(MixrTimeline.audibleDurationSeconds(tracks: landed)) s")
+    check("no mute, no solo: the same length as before", MixrTimeline.audibleDurationSeconds(tracks: [a, b]) == MixrTimeline.remixDurationSeconds(tracks: [a, b]))
+    var soloShort = landed
+    soloShort[1].isMuted = false; soloShort[2].isMuted = false; soloShort[0].isSoloed = true
+    check("a solo leaves the other tracks out of the length", abs(MixrTimeline.audibleDurationSeconds(tracks: soloShort) - 20) < 1e-6)
+    var allMuted = [a, b]
+    allMuted[0].isMuted = true; allMuted[1].isMuted = true
+    check("everything muted: the whole timeline's length, as before", MixrTimeline.audibleDurationSeconds(tracks: allMuted) == MixrTimeline.remixDurationSeconds(tracks: allMuted))
+}
+
 print("\n\(passes) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

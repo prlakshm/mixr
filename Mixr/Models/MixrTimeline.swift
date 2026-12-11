@@ -75,6 +75,16 @@ enum MixrTimeline {
             .max() ?? 0
     }
 
+    /// Where the last clip that can be heard ends: tracks that are muted, or left out by another track's solo, do not
+    /// count. An export stops here, so a muted song that runs longer than the rest adds no silence to the file.
+    /// With nothing audible it is the whole timeline's length, as before.
+    nonisolated static func audibleDurationSeconds(tracks: [MixrTrack]) -> Double {
+        let soloActive = tracks.contains { $0.isSoloed }
+        let audible = tracks.filter { !$0.isMuted && (!soloActive || $0.isSoloed) }
+        let end = audible.flatMap(\.clips).map { seconds(fromUnits: $0.start + $0.length) }.max() ?? 0
+        return end > 0 ? end : remixDurationSeconds(tracks: tracks)
+    }
+
     nonisolated static func contentUnits(for tracks: [MixrTrack]) -> CGFloat {
         let maxClipEnd = tracks
             .flatMap(\.clips)

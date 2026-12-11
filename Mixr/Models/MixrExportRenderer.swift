@@ -92,7 +92,8 @@ nonisolated enum MixrExportRenderer {
         projectBPM: Int? = nil,
         progress: (@Sendable (Double) -> Void)? = nil
     ) throws -> URL {
-        let contentSeconds = MixrTimeline.remixDurationSeconds(tracks: tracks)
+        // Up to the last clip that can be heard: muted tracks are not rendered, so they must not set the length.
+        let contentSeconds = MixrTimeline.audibleDurationSeconds(tracks: tracks)
         guard contentSeconds > 0 else { throw ExportError.nothingToExport }
         let totalSeconds = contentSeconds + ClipEffectDSP.exportTailSeconds(tracks: tracks)
 
