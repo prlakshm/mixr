@@ -1272,11 +1272,12 @@ struct TimelineScreen: View {
     /// Commits undo only after a successful apply; failures leave the timeline
     /// untouched and show an error sheet.
     private func runEntireProjectAuto() async {
-        // Exactly two songs: the mashup engine. A mashup that passed its quality check lands on a new track; when
-        // none passed (or the engine could not run) Auto goes on to the standard arrangement below and says so in
-        // one line afterwards.
+        // Auto edits the songs already on the timeline: the plan pipeline below splits, arranges and treats their
+        // clips. The mashup engine, which rendered two songs onto a new track, is switched off
+        // (MashupAutoLanding.landsRenderedMix); when on, a mix that fails its quality check falls through to the
+        // pipeline with a one-line notice.
         var fallBackNotice: String?
-        if let pair = MashupAutoLanding.pair(in: library.tracks) {
+        if MashupAutoLanding.landsRenderedMix, let pair = MashupAutoLanding.pair(in: library.tracks) {
             switch await runMashupAuto(first: pair.first, second: pair.second) {
             case .landed:
                 withAnimation(MixrMotion.overlay) { isAutoRunning = false }

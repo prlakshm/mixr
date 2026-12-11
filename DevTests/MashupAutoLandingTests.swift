@@ -161,5 +161,29 @@ do {
     check("no store folder: nothing happens", none.files == 0)
 }
 
+// MARK: - 5. Auto mixes the songs already on the timeline: no rendered track
+//
+// The owner's rule (2026-12-11): Auto splits, treats and arranges the existing tracks; it never adds a rendered mix.
+
+do {
+    check("Auto does not land a rendered mix on a new track", MashupAutoLanding.landsRenderedMix == false)
+    let a = song("Song A"), b = song("Song B")
+    switch AutoRemixRunner.runEntireProject(tracks: [a, b], seed: 7) {
+    case .success(let tracks, _, _):
+        let songs = tracks.filter { !$0.isSFXTrack }
+        check("the same two song tracks come back, in order, and nothing else holds a song", songs.map(\.id) == [a.id, b.id])
+        check("no track is a rendered mashup", tracks.allSatisfy { $0.mashupOf == nil })
+        check("both songs still play: neither is muted", songs.allSatisfy { !$0.isMuted })
+        check("both songs still point at their own audio", songs.map(\.url) == [a.url, b.url])
+        check("the edit is on the clips: both songs hold clips after Auto", songs.allSatisfy { !$0.clips.isEmpty })
+        let edited = songs.contains { t in
+            t.clips.count > 1 || t.clips.contains { $0.transitionIn.type != .none || $0.transitionOut.type != .none || $0.sourceOffsetSeconds > 0 }
+        }
+        check("at least one song was cut or joined with a transition", edited)
+    case .failure(let message):
+        check("Auto on two songs produces an arrangement", false, message)
+    }
+}
+
 print("\n\(passes) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

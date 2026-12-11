@@ -7,9 +7,16 @@ import Foundation
 //   - A mashup that passed the quality check lands as one clip on a new track above the songs; the two songs stay on
 //     the timeline, muted. One Undo puts everything back.
 //
+// Reversed by the owner later the same day: Auto must mix the songs already on the timeline (split, effects, SFX,
+// tune) and must not add a rendered track. `landsRenderedMix` is therefore off: Entire Project with two songs runs the
+// plan pipeline, which edits the existing clips. The engine and the landing below stay in the tree, switched off.
+//
 // Pure functions over the track list, so the rules are tested without the app (DevTests/MashupAutoLandingTests.swift).
 
 enum MashupAutoLanding {
+    /// Whether Auto renders a two-song mashup onto a new track. Off: Auto edits the existing tracks instead.
+    static let landsRenderedMix = false
+
     /// The two songs a mashup is made from, in track order (the first one leads): the project's song tracks that hold
     /// audio and at least one clip, leaving out sound effects and earlier mashups. nil unless there are exactly two.
     static func pair(in tracks: [MixrTrack]) -> (first: MixrTrack, second: MixrTrack)? {
