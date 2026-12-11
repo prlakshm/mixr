@@ -101,6 +101,13 @@ struct SongAnalysis: Sendable {
     /// maximally conservative).
     var signal: SongSignalFeatures? = nil
 
+    /// True only when beats/downbeats/phrases come from a measured grid the
+    /// analyzer trusts (measured structure, or a measured downbeat anchor
+    /// with a real tempo). False means the grid is a guess (anchored at
+    /// source zero, default tempo): phrase boundaries must not drive cuts
+    /// or trims.
+    var gridIsMeasured: Bool = false
+
     // MARK: Derived musical units
 
     var beatSeconds: Double { 60.0 / bpm }
@@ -361,7 +368,9 @@ enum SongAnalyzer {
             drumStrength: drumStrength,
             bassDensity: bassDensity,
             analysisConfidence: confidence,
-            signal: signal
+            signal: signal,
+            gridIsMeasured: track.bpm != nil && signal?.downbeatOffsetSeconds != nil
+                && (signal?.beatConfidence ?? 0) > 0.3
         )
     }
 
@@ -440,7 +449,8 @@ enum SongAnalyzer {
             bassDensity: signal.bassEnergyCurve.isEmpty
                 ? 0.5 : signal.bassEnergyCurve.reduce(0, +) / Double(signal.bassEnergyCurve.count),
             analysisConfidence: confidence,
-            signal: signal
+            signal: signal,
+            gridIsMeasured: signal.beatConfidence > 0.3
         )
     }
 

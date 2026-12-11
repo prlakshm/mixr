@@ -947,6 +947,136 @@ do {
     check("Low confidence: no SFX", plan.sfxEvents.isEmpty)
 }
 
+// MARK: - 7. Focused Auto (Selected Clip / Clips at Playhead) cuts only on a measured grid
+
+do {
+    let barS = songA.barSeconds
+    /// Distance (s) from `t` to the nearest TRUE downbeat of the fixture.
+    func offGrid(_ t: Double) -> Double {
+        let k = ((t - songA.firstDownbeat) / barS).rounded()
+        return abs(t - (songA.firstDownbeat + k * barS))
+    }
+    func songClips(_ tracks: [MixrTrack], _ id: UUID) -> [MixrClip] {
+        (tracks.first { $0.id == id }?.clips ?? []).filter { !$0.isSoundEffect }.sorted { $0.start < $1.start }
+    }
+    let clip0 = trackA.clips[0]
+    let clipSeconds = MixrTimeline.seconds(fromUnits: clip0.length)
+
+    // PREVIOUS behaviour: analysis without signal features, boundaries it
+    // would have cut at (62% goal, as applyInternalMoment picks it).
+    let old = SongAnalyzer.analyze(track: trackA)
+    let lo = MixrTimeline.seconds(fromUnits: MixrTimeline.minClipLengthUnits)
+    let hi = clipSeconds - lo
+    let goal = lo + (hi - lo) * 0.62
+    let oldPick = old.phraseBoundaries.filter { $0 > lo && $0 < hi }.min { abs($0 - goal) < abs($1 - goal) }
+    let oldOff = oldPick.map(offGrid) ?? 0
+    check("Focused old: unmeasured analysis (no signals) would cut away from every true downbeat (> 100 ms)",
+          oldPick != nil && oldOff > 0.1 && !old.gridIsMeasured,
+          String(format: "old split %.3f s is %.0f ms from the nearest true downbeat; bpm %.1f (default), pickup %.2f s",
+                 oldPick ?? -1, oldOff * 1000, old.bpm, songA.firstDownbeat))
+    let noSignal = AutoArrangementEngine.arrange(tracks: [trackA], scope: .selectedClip(clip0.id), playheadUnit: 0)
+    let noSignalClips = songClips(noSignal, trackA.id)
+    check("Focused new: no signals → no internal cut, no phrase trim", noSignalClips.count == 1
+          && abs(noSignalClips[0].length - clip0.length) < 0.001, "\(noSignalClips.count) clip(s)")
+
+    // WITH measured features.
+    let selected = AutoArrangementEngine.arrange(tracks: [trackA], scope: .selectedClip(clip0.id), playheadUnit: 0,
+                                                 signals: [trackA.id: featuresA])
+    let sc = songClips(selected, trackA.id)
+    check("Selected Clip + signals: the clip is split in two", sc.count == 2, "\(sc.count) clips")
+    if sc.count == 2 {
+        let splitSong = sc[1].sourceOffsetSeconds
+        let off = offGrid(splitSong)
+        check("Selected Clip + signals: split lands within 30 ms of a true downbeat", off <= 0.03,
+              String(format: "split at %.3f s, %.1f ms from the nearest true downbeat", splitSong, off * 1000))
+
+        // Rendered PCM of the arranged clips through the offline mixdown.
+        func placements(_ clips: [MixrClip]) -> [AutoClipPlacement] {
+            var out: [AutoClipPlacement] = []
+            for (i, c) in clips.enumerated() {
+                var p = AutoClipPlacement(
+                    songID: trackA.id, sourceStart: c.sourceOffsetSeconds,
+                    timelineStart: MixrTimeline.seconds(fromUnits: c.start),
+                    timelineDuration: MixrTimeline.seconds(fromUnits: c.length),
+                    tempoRatio: 1, volume: c.volume, fadeIn: .none, fadeOut: .none, effects: ClipEffectSettings(),
+                    role: .dominant, slotIndex: 0)
+                p.envelopeBPM = songA.bpm
+                if i > 0 {
+                    let prev = clips[i - 1]
+                    let prevEnd = prev.sourceOffsetSeconds + MixrTimeline.seconds(fromUnits: prev.length)
+                    p.continuesPrevious = abs(prevEnd - c.sourceOffsetSeconds) < 0.002
+                }
+                out.append(p)
+            }
+            return out
+        }
+        var plan = mashupPlan
+        plan.sfxEvents = []
+        plan.placements = placements(sc)
+        let src: [UUID: AutoOfflineMixdown.Source] = [trackA.id: .init(samples: songA.samples, sampleRate: SR)]
+        let r = AutoOfflineMixdown.render(plan: plan, sources: src, sampleRate: SR, includeTail: false)
+        var whole = mashupPlan
+        whole.sfxEvents = []
+        whole.placements = placements([clip0])
+        let ref = AutoOfflineMixdown.render(plan: whole, sources: src, sampleRate: SR, includeTail: false)
+        let mix = r.mix
+        let splitT = MixrTimeline.seconds(fromUnits: sc[1].start)
+        let peak = dB(samplePeak(mix))
+        let tp = AutoRenderMeters.truePeakDB(channels: [mix])
+        let clicks = AutoRenderMeters.clickTimes(channels: [mix], sampleRate: SR)
+        let clicksRef = AutoRenderMeters.clickTimes(channels: [ref.mix], sampleRate: SR)
+        let nearSplit = clicks.filter { abs($0 - splitT) < 0.05 }.count
+        let hole = joinTrough(mix, at: splitT)
+        let around = level(mix, splitT - 0.025, splitT + 0.025)
+        var winDiff = 0.0
+        var w = splitT - 1.0
+        while w < splitT + 2.0 {
+            winDiff = max(winDiff, abs(level(mix, w, w + 0.1) - level(ref.mix, w, w + 0.1))); w += 0.1
+        }
+        check("Selected Clip render: sample peak ≤ −1 dBFS", peak <= -0.99, String(format: "%.2f dBFS", peak))
+        check("Selected Clip render: true peak ≤ −1 dBTP", tp <= -0.99, String(format: "%.2f dBTP", tp))
+        check("Selected Clip render: no PCM clipping", mix.allSatisfy { abs($0) < 0.999 })
+        check("Selected Clip render: no click at the edit, no more clicks than the unedited song",
+              nearSplit == 0 && clicks.count <= clicksRef.count,
+              "\(nearSplit) near split, \(clicks.count) total vs \(clicksRef.count) unedited")
+        check("Selected Clip render: no silence or loudness hole at the split (≤ 2 dB, level > −50 dBFS)",
+              hole <= 2.0 && around > -50, String(format: "trough %.2f dB, ±25 ms level %.1f dBFS", hole, around))
+        check("Selected Clip render: source continuity (pieces abut in source and timeline; 100 ms levels within 1 dB of the unedited render ±2 s around the split)",
+              plan.placements[1].continuesPrevious && winDiff <= 1.0,
+              String(format: "worst 100 ms level difference %.2f dB", winDiff))
+    }
+
+    // Clips at Playhead, single song.
+    let phU = MixrTimeline.units(fromSeconds: clipSeconds * 0.5)
+    let ph = AutoArrangementEngine.arrange(tracks: [trackA], scope: .playheadClips, playheadUnit: phU,
+                                           signals: [trackA.id: featuresA])
+    let pc = songClips(ph, trackA.id)
+    check("Playhead + signals: single-song region is split", pc.count == 2, "\(pc.count) clips")
+    if pc.count == 2 {
+        let off = offGrid(pc[1].sourceOffsetSeconds)
+        check("Playhead + signals: split lands within 30 ms of a true downbeat", off <= 0.03,
+              String(format: "split at %.3f s, %.1f ms from the nearest true downbeat", pc[1].sourceOffsetSeconds, off * 1000))
+    }
+    let phNo = AutoArrangementEngine.arrange(tracks: [trackA], scope: .playheadClips, playheadUnit: phU)
+    check("Playhead, no signals: no internal cut", songClips(phNo, trackA.id).count == 1)
+
+    // Low confidence: noise with a slow swell — no pulse to anchor a grid.
+    var rng = Noise(state: 99)
+    var noise = [Float](repeating: 0, count: Int(120 * SR))
+    for i in noise.indices { noise[i] = 0.15 * rng.next() * Float(0.7 + 0.3 * sin(0.2 * Double(i) / SR)) }
+    let noiseFeatures = SongSignalAnalyzer.extract(samples: noise, sampleRate: SR)
+    let noiseTrack = track("Noise", SyntheticSong(samples: noise, bpm: 120, firstDownbeat: 0, sections: []))
+    let noiseAnalysis = SongAnalyzer.analyze(track: noiseTrack, signal: noiseFeatures)
+    let noiseOut = AutoArrangementEngine.arrange(tracks: [noiseTrack], scope: .selectedClip(noiseTrack.clips[0].id),
+                                                 playheadUnit: 0, signals: [noiseTrack.id: noiseFeatures])
+    let nc = songClips(noiseOut, noiseTrack.id)
+    check("Low confidence (noise): Selected Clip makes no split and no trim",
+          !noiseAnalysis.gridIsMeasured && nc.count == 1 && abs(nc[0].length - noiseTrack.clips[0].length) < 0.001
+              && nc[0].sourceOffsetSeconds == 0,
+          String(format: "beatConfidence %.2f, structure %@, %d clip(s)", noiseFeatures.beatConfidence,
+                 noiseFeatures.structure == nil ? "nil" : "present", nc.count))
+}
+
 // MARK: - Evidence (printed)
 
 print("\n── DJ quality evidence ──")
