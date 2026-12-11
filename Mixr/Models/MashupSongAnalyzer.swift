@@ -33,6 +33,21 @@ nonisolated struct MashupAnalyzerInput: Sendable {
     var barStarts: [Double]
     /// nil when the app has no transcript.
     var words: [MashupWord]?
+    /// Reads one stem when the analyzer needs it (one array per channel). When set, the four arrays above are not read.
+    var loadStem: (@Sendable (MashupAnalyzerStem) throws -> [[Float]])? = nil
+}
+
+nonisolated enum MashupAnalyzerStem: String, Sendable, CaseIterable { case vocals, drums, bass, other }
+
+nonisolated extension MashupAnalyzerInput {
+    func stem(_ stem: MashupAnalyzerStem) -> [[Float]] {
+        switch stem {
+        case .vocals: vocals
+        case .drums: drums
+        case .bass: bass
+        case .other: other
+        }
+    }
 }
 
 nonisolated enum MashupSongAnalyzerError: Error, Equatable {
@@ -58,32 +73,76 @@ nonisolated enum MashupSongAnalyzer {
 
     // MARK: Entry
 
+    /// Takes the stems one at a time, in the order vocals, drums, bass, other, each once: one stem's samples are alive at a
+    /// time, plus two mono running sums. With `input.loadStem` the song is never in memory whole.
     static func analyze(_ input: MashupAnalyzerInput) throws -> MashupSongAnalysis {
         guard input.sampleRate == Double(sampleRate) else { throw MashupSongAnalyzerError.unsupportedSampleRate(input.sampleRate) }
         guard input.barStarts.count >= 2 else { throw MashupSongAnalyzerError.tooFewBars }
         let sr = sampleRate
-        let stems: [(String, [[Float]])] = [("vocals", input.vocals), ("drums", input.drums), ("bass", input.bass), ("other", input.other)]
-        var mono: [String: [Float]] = [:]
-        for (name, channels) in stems {
-            let m = BeatTrackerDSP.mixToMono(channels)
-            guard !m.isEmpty else { throw MashupSongAnalyzerError.missingAudio(name) }
-            mono[name] = m
+        func loaded(_ stem: MashupAnalyzerStem) throws -> (channels: [[Float]], mono: [Float]) {
+            let channels = try input.loadStem?(stem) ?? input.stem(stem)
+            let mono = BeatTrackerDSP.mixToMono(channels)
+            guard !mono.isEmpty else { throw MashupSongAnalyzerError.missingAudio(stem.rawValue) }
+            return (channels, mono)
         }
-        let vocals = mono["vocals"]!, drums = mono["drums"]!, bass = mono["bass"]!, other = mono["other"]!
-        let duration = Double(vocals.count) / Double(sr)
-
-        // Bar edges: the grid, closed by one more median bar (never past the end of the record).
+        func add(_ x: [Float], to sum: inout [Float]) {
+            let n = min(sum.count, x.count)
+            x.withUnsafeBufferPointer { p in vDSP_vadd(sum, 1, p.baseAddress!, 1, &sum, 1, vDSP_Length(n)) }
+        }
+        let wordTimes = (input.words ?? []).map(\.t)
         let downs = input.barStarts
         let medianStep = median(zip(downs.dropFirst(), downs).map { $0 - $1 })
-        let edges = downs + [min(duration, downs[downs.count - 1] + medianStep)]
+
+        // The vocals: length, sung seconds, per-bar level, envelope, and the start of the whole-record sum.
+        let duration: Double, edges: [Double], vocals11: [Float], cover: Double, sung: [Bool], vocalEnvelope: MashupVocalEnvelope
+        var levels: [MashupAnalyzerStem: [Double]] = [:]
+        var mix: [Float]
+        func barLevels(_ x: [Float], _ edges: [Double]) -> [Double] {
+            (0..<(edges.count - 1)).map { rms(x, Int(edges[$0] * Double(sr)), Int(edges[$0 + 1] * Double(sr))) }
+        }
+        do {
+            let (channels, mono) = try loaded(.vocals)
+            duration = Double(mono.count) / Double(sr)
+            // Bar edges: the grid, closed by one more median bar (never past the end of the record).
+            edges = downs + [min(duration, downs[downs.count - 1] + medianStep)]
+            (cover, sung) = lyricCoverage(vocals: mono, wordTimes: wordTimes)
+            levels[.vocals] = barLevels(mono, edges)
+            vocals11 = MashupConstantQ.to11025(mono)
+            vocalEnvelope = envelope(vocals: channels, mono: mono)
+            mix = mono
+        }
+        // Drums, then bass and other, which together are the harmony.
+        var mixLength = mix.count
+        do {
+            let (_, mono) = try loaded(.drums)
+            levels[.drums] = barLevels(mono, edges)
+            add(mono, to: &mix)
+            mixLength = min(mixLength, mono.count)
+        }
+        var harmonic: [Float]
+        do {
+            let (_, mono) = try loaded(.bass)
+            levels[.bass] = barLevels(mono, edges)
+            add(mono, to: &mix)
+            mixLength = min(mixLength, mono.count)
+            harmonic = mono
+        }
+        do {
+            let (_, mono) = try loaded(.other)
+            levels[.other] = barLevels(mono, edges)
+            add(mono, to: &mix)
+            mixLength = min(mixLength, mono.count)
+            add(mono, to: &harmonic)
+            if mono.count > harmonic.count { harmonic.append(contentsOf: mono[harmonic.count...]) }
+        }
+        let recordLevel = levelEnvelope(mix: mix, length: mixLength)
+        mix = []
+        let harmonic11 = MashupConstantQ.to11025(harmonic)
+        harmonic = []
+
         let barCount = downs.count
 
         // Constant-Q chroma at hop 256: vocals, and bass + other.
-        let vocals11 = MashupConstantQ.to11025(vocals)
-        var harmonic = bass
-        for i in 0..<min(harmonic.count, other.count) { harmonic[i] += other[i] }
-        if other.count > harmonic.count { harmonic.append(contentsOf: other[harmonic.count...]) }
-        let harmonic11 = MashupConstantQ.to11025(harmonic)
         let cqtV = MashupConstantQ.magnitude(vocals11, hop: hop)
         let chromaV = MashupConstantQ.chroma(cqtV)
         let cqtH = MashupConstantQ.magnitude(harmonic11, hop: hop)
@@ -91,8 +150,6 @@ nonisolated enum MashupSongAnalyzer {
         let framesV = cqtV.frames, framesH = cqtH.frames
 
         // Sung seconds and transcript coverage.
-        let wordTimes = (input.words ?? []).map(\.t)
-        let (cover, sung) = lyricCoverage(vocals: vocals, wordTimes: wordTimes)
         let thin = cover < 0.75
 
         // Per-bar measurements.
@@ -101,8 +158,6 @@ nonisolated enum MashupSongAnalyzer {
         let evenV = (framesV + 1) / 2, evenH = (framesH + 1) / 2
         for k in 0..<barCount {
             let a = edges[k], b = edges[k + 1]
-            let sa = Int(a * Double(sr))
-            let sb = Int(b * Double(sr))
             let fa = Int(a * Double(chromaRate) / 512)
             let fb = max(fa + 1, Int(b * Double(chromaRate) / 512))
             let sungSlice = sungMean(sung, from: Int(a), to: max(Int(b), Int(a) + 1))
@@ -111,7 +166,7 @@ nonisolated enum MashupSongAnalyzer {
             let words = max(n, (thin && vact >= 0.5) ? 1 : 0)
             bars.append(MashupBar(
                 t: a, dur: b - a,
-                rms: MashupStemLevels(vocals: rms(vocals, sa, sb), drums: rms(drums, sa, sb), bass: rms(bass, sa, sb), other: rms(other, sa, sb)),
+                rms: MashupStemLevels(vocals: levels[.vocals]![k], drums: levels[.drums]![k], bass: levels[.bass]![k], other: levels[.other]![k]),
                 words: words, vact: vact,
                 voc: meanEvenFrames(chromaV, evenV, fa, fb).map { round3($0) },
                 harm: meanEvenFrames(chromaH, evenH, fa, fb).map { round3($0) }))
@@ -146,9 +201,6 @@ nonisolated enum MashupSongAnalyzer {
 
         // Fine chroma (8 steps per bar) and the vocal RMS weight, on the same 256-hop frames.
         let fine = fineChroma(bars: bars, chromaV: chromaV, chromaH: chromaH, vocals11: vocals11, framesV: framesV, framesH: framesH)
-
-        // Envelopes.
-        let (vocalEnvelope, recordLevel) = envelopes(vocals: input.vocals, mono: vocals, stems: [vocals, drums, bass, other])
 
         return MashupSongAnalysis(
             schema: 2,
@@ -472,7 +524,7 @@ nonisolated enum MashupSongAnalyzer {
     // MARK: Envelopes (Scripts/export_mashup_fixtures.py)
 
     /// BS.1770 K-weighting with pyloudnorm's two stages: high shelf (+4 dB, Q 1/sqrt 2, 1500 Hz), then high pass (Q 0.5, 38 Hz).
-    static func kWeighted(_ x: [Float]) -> [Double] {
+    static func kWeightedPower(_ x: [Float], hop h: Int, frames: Int) -> [Double] {
         func biquad(_ type: String, gain g: Double, q: Double, fc: Double) -> (b: [Double], a: [Double]) {
             let a = pow(10.0, g / 40), w0 = 2 * Double.pi * fc / Double(sampleRate)
             let alpha = sin(w0) / (2 * q), c = cos(w0)
@@ -490,29 +542,38 @@ nonisolated enum MashupSongAnalyzer {
             let a0 = 1 + alpha, a1 = -2 * c, a2 = 1 - alpha
             return ([b0 / a0, b1 / a0, b2 / a0], [1, a1 / a0, a2 / a0])
         }
-        var y = x.map(Double.init)
-        for f in [biquad("shelf", gain: 4.0, q: 1 / 2.0.squareRoot(), fc: 1500), biquad("high", gain: 0.0, q: 0.5, fc: 38)] {
-            var z1 = 0.0, z2 = 0.0
-            for i in 0..<y.count {
-                let v = y[i]
-                let out = f.b[0] * v + z1
-                z1 = f.b[1] * v - f.a[1] * out + z2
-                z2 = f.b[2] * v - f.a[2] * out
-                y[i] = out
+        // Both stages sample by sample, so only the running sums are kept.
+        let f = biquad("shelf", gain: 4.0, q: 1 / 2.0.squareRoot(), fc: 1500), g = biquad("high", gain: 0.0, q: 0.5, fc: 38)
+        var out = [Double](repeating: 0, count: frames)
+        var z1 = 0.0, z2 = 0.0, w1 = 0.0, w2 = 0.0
+        x.withUnsafeBufferPointer { p in
+            for t in 0..<frames {
+                var sum = 0.0
+                for i in (t * h)..<((t + 1) * h) {
+                    let v = Double(p[i])
+                    let u = f.b[0] * v + z1
+                    z1 = f.b[1] * v - f.a[1] * u + z2
+                    z2 = f.b[2] * v - f.a[2] * u
+                    let y = g.b[0] * u + w1
+                    w1 = g.b[1] * u - g.a[1] * y + w2
+                    w2 = g.b[2] * u - g.a[2] * y
+                    sum += y * y
+                }
+                out[t] = sum
             }
         }
-        return y
+        return out
     }
 
     static func centiDb(_ x: Double) -> Double { (x * 100).rounded(.toNearestOrEven) / 100 }
 
-    static func envelopes(vocals channels: [[Float]], mono: [Float], stems: [[Float]]) -> (MashupVocalEnvelope, MashupLevelEnvelope) {
+    static func envelope(vocals channels: [[Float]], mono: [Float]) -> MashupVocalEnvelope {
         let h = envelopeHop
         let frames = mono.count / h
         var monoDb = [Double](repeating: 0, count: frames)
         var stereoDb = monoDb
         var kwDb = monoDb
-        let kw = kWeighted(mono)
+        let kw = kWeightedPower(mono, hop: h, frames: frames)
         let usable = channels.map { min($0.count, frames * h) }
         for f in 0..<frames {
             var sm = 0.0
@@ -523,9 +584,7 @@ nonisolated enum MashupSongAnalyzer {
                 for i in (f * h)..<min((f + 1) * h, usable[c]) { let v = Double(ch[i]); ss += v * v; count += 1 }
             }
             stereoDb[f] = centiDb(10 * log10(ss / Double(max(count, 1)) + 1e-20))
-            var sk = 0.0
-            for i in (f * h)..<((f + 1) * h) { sk += kw[i] * kw[i] }
-            kwDb[f] = centiDb(10 * log10(sk / Double(h) + 1e-20))
+            kwDb[f] = centiDb(10 * log10(kw[f] / Double(h) + 1e-20))
         }
         // Sample-level reference: 95th percentile of the dB of every hop-th sample.
         var sampleDb: [Double] = []
@@ -534,10 +593,14 @@ nonisolated enum MashupSongAnalyzer {
         while i < mono.count { sampleDb.append(Double(20 * log10(abs(mono[i]) + 1e-9))); i += h }
         let peakRef = percentile(sampleDb, 95)
 
-        // The whole record: the four stems' mono signals summed (float32, in stem order).
-        let length = stems.map(\.count).min() ?? 0
-        var mix = [Float](repeating: 0, count: length)
-        for s in stems { s.withUnsafeBufferPointer { p in vDSP_vadd(mix, 1, p.baseAddress!, 1, &mix, 1, vDSP_Length(length)) } }
+        return MashupVocalEnvelope(hop: 0.01, frames: frames, monoDb: MashupPackedDecibels(monoDb), stereoPowerDb: MashupPackedDecibels(stereoDb),
+                                   kWeightedPowerDb: MashupPackedDecibels(kwDb), samplePeakRefDb: peakRef)
+    }
+
+    /// The whole record's 10 ms levels: `mix` is the four stems' mono signals summed (float32, in stem order), of which the
+    /// first `length` samples (the shortest stem) count.
+    static func levelEnvelope(mix: [Float], length: Int) -> MashupLevelEnvelope {
+        let h = envelopeHop
         let mixFrames = length / h
         var mixDb = [Double](repeating: 0, count: mixFrames)
         for f in 0..<mixFrames {
@@ -545,9 +608,6 @@ nonisolated enum MashupSongAnalyzer {
             for i in (f * h)..<((f + 1) * h) { let v = Double(mix[i]); s += v * v }
             mixDb[f] = centiDb(10 * log10(s / Double(h) + 1e-20))
         }
-        return (
-            MashupVocalEnvelope(hop: 0.01, frames: frames, monoDb: MashupPackedDecibels(monoDb), stereoPowerDb: MashupPackedDecibels(stereoDb),
-                                kWeightedPowerDb: MashupPackedDecibels(kwDb), samplePeakRefDb: peakRef),
-            MashupLevelEnvelope(hop: 0.01, frames: mixFrames, powerDb: MashupPackedDecibels(mixDb)))
+        return MashupLevelEnvelope(hop: 0.01, frames: mixFrames, powerDb: MashupPackedDecibels(mixDb))
     }
 }

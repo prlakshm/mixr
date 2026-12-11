@@ -22,8 +22,8 @@ import Foundation
 // can supply stems or bar grids it already has. `MashupEngineStages.core` is the pure part (analyzer, planner,
 // renderer, gate); `MashupEngineStages.live` (MashupEngineRunnerLive.swift) adds the two on-device models.
 //
-// Memory: the analyzer holds four whole stereo stems (about 350 MB for four minutes) and is the peak. They are loaded
-// inside the analyze stage and gone when it returns; the renderer reads the stem files a stretch at a time.
+// Memory: the analyzer reads one stem file at a time, and the renderer reads the stem files a stretch at a time, so a
+// whole song is never in memory.
 //
 // The word text of a transcript is used in memory by the analyzer and is never stored, logged or returned here.
 
@@ -217,7 +217,7 @@ nonisolated enum MashupEngineRunner {
             try FileManager.default.createDirectory(at: request.outputDirectory, withIntermediateDirectories: true)
         }
 
-        // Songs one after the other: the first one's whole-stem arrays are gone before the second's are loaded.
+        // Songs one after the other.
         var prepared: [PreparedSong] = []
         for (i, song) in request.songs.enumerated() {
             prepared.append(try prepare(song, index: i, request: request, stages: stages, session: session))
@@ -478,7 +478,6 @@ nonisolated enum MashupEngineRunner {
                 return try stages.barStarts(song.audioFile, session.isCancelled)
             }
             let computed = try session.timed(.analyze, index) {
-                // The four whole stems live only inside this call.
                 let input = try loadForAnalysis(stemsDirectory, id: song.key, title: song.title, artist: song.artist, barStarts: bars, words: song.words)
                 return try stages.analyze(input)
             }
@@ -493,14 +492,16 @@ nonisolated enum MashupEngineRunner {
     }
 
     private static func loadForAnalysis(_ directory: URL, id: String, title: String?, artist: String?, barStarts: [Double], words: [MashupWord]?) throws -> MashupAnalyzerInput {
-        var channels: [String: [[Float]]] = [:]
-        for name in stemNames {
-            let audio = try MashupWAV.read(directory.appendingPathComponent("\(name).wav"))
-            guard audio.sampleRate == 44_100 else { throw MashupRunnerError(stage: .analyze, song: nil, reason: "\(name).wav is \(Int(audio.sampleRate)) Hz; 44.1 kHz is needed") }
-            channels[name] = audio.channels
+        // Every file is opened (and checked) here; the analyzer then reads one stem at a time.
+        var opened: [MashupAnalyzerStem: MashupWAV.Reader] = [:]
+        for stem in MashupAnalyzerStem.allCases {
+            let reader = try MashupWAV.Reader(directory.appendingPathComponent("\(stem.rawValue).wav"))
+            guard reader.sampleRate == 44_100 else { throw MashupRunnerError(stage: .analyze, song: nil, reason: "\(stem.rawValue).wav is \(Int(reader.sampleRate)) Hz; 44.1 kHz is needed") }
+            opened[stem] = reader
         }
-        return MashupAnalyzerInput(id: id, title: title, artist: artist, sampleRate: 44_100, vocals: channels["vocals"]!, drums: channels["drums"]!,
-                                   bass: channels["bass"]!, other: channels["other"]!, barStarts: barStarts, words: words)
+        let readers = opened
+        return MashupAnalyzerInput(id: id, title: title, artist: artist, sampleRate: 44_100, vocals: [], drums: [], bass: [], other: [], barStarts: barStarts, words: words,
+                                   loadStem: { try readers[$0]!.read(0..<readers[$0]!.frames) })
     }
 
     static func isSafeKey(_ key: String) -> Bool {
