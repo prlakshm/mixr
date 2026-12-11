@@ -1216,5 +1216,51 @@ do {
     check("streaming", false, "\(error)")
 }
 
+// MARK: - 17. The intro's loop carries no long silence
+
+do {
+    // A separated drum stem is truly empty where the kit rests. Here the kit rests for 1.1 s inside the second bar of
+    // the window the prototype picks: 55 % of the bar, under its 60 % limit. The intro's first bars are drums alone, so
+    // that rest is dead air there. The bass and the pad play through it: the record itself never goes silent.
+    var song = MashupRenderFixtures.lead("synth-lead-rest", tail: "o")
+    let whole = MashupStemSource(song.stems)
+    guard let first = MashupRenderer.introWindow(song.analysis, whole, per: 1) else { throw Missing("no steady window") }
+    let bar = song.analysis.barSeconds
+    let from = Int((song.analysis.bars[first + 1].t + 0.4) * fs), to = from + Int(1.1 * fs), ramp = Int(0.005 * fs)
+    for c in 0..<2 {
+        for i in from..<to {
+            let edge = min(i - from, to - 1 - i)
+            song.stems.drums[c][i] *= edge >= ramp ? 0 : Float(0.5 + 0.5 * cos(Double.pi * Double(edge) / Double(ramp)))
+        }
+    }
+    // The bar's drum level is measured again on what it now holds.
+    let a = Int(song.analysis.bars[first + 1].t * fs), b = a + Int(bar * fs)
+    let mono = MashupDSP.mono(song.stems.drums)
+    song.analysis.bars[first + 1].rms.drums = (mono[a..<b].reduce(0.0) { $0 + Double($1) * Double($1) } / Double(b - a)).squareRoot()
+
+    let rested = MashupStemSource(song.stems)
+    let oldPick = MashupRenderer.introWindow(song.analysis, rested, per: 1, withoutGaps: false)
+    let newPick = MashupRenderer.introWindow(song.analysis, rested, per: 1)
+    check("intro loop: the prototype's pick keeps the window with the rest in it; the stricter pick starts after it, still on a bar of the steady windows",
+          oldPick == first && (newPick ?? -1) > first + 1
+            && MashupRenderer.instrumentalWindows(song.analysis, per: 1, bars: 8).contains(newPick ?? -1),
+          "bars \(oldPick ?? -1) and \(newPick ?? -1)")
+    check("intro loop: a song with no rest keeps the prototype's pick",
+          MashupRenderer.introWindow(song.analysis, whole, per: 1) == first && MashupRenderer.introWindow(song.analysis, whole, per: 1, withoutGaps: false) == first)
+
+    var old = MashupRenderer.Options()
+    old.introLoopWithoutGaps = false
+    let before = try renderPair(song, guestSong, options: old), after = try renderPair(song, guestSong)
+    let gap = before.gate.check(.silentGap)
+    check("intro loop: the prototype's pick (the old behaviour) FAILS the real gate on a silent gap inside the intro",
+          gap?.passed == false && (gap?.atSeconds ?? 1e9) < Double(MashupPlanner.introBars) * before.plan.barSeconds, gap?.detail ?? "not measured")
+    universalChecks("intro loop without gaps", after)
+    // Past the intro the arrangement is the same: every other clip sits where it did.
+    check("intro loop: only the loop changes (the same plan and the same placement of every clip)",
+          before.plan.blockCount == after.plan.blockCount && before.render.placements == after.render.placements)
+} catch {
+    check("intro loop", false, "\(error)")
+}
+
 print("\n\(passes) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

@@ -376,6 +376,9 @@ nonisolated enum MashupRenderer {
         // the old behaviour failing. Never switched off in the app.
         /// Rule 26: a 5 ms microfade on each side of the intro's loop seam.
         var seamMicrofade = true
+        /// The intro's loop never carries a long silence in its drums (its first bars are drums alone). `false` is the
+        /// prototype's pick, which only looks at each bar's share of quiet frames.
+        var introLoopWithoutGaps = true
         /// Rule 27: whatever follows the body overlaps the body's own 30 ms fade-out.
         var overlappedJoin = true
         /// Rule 28: a singer with no line end in reach fades out with the band instead of being cut after two bars.
@@ -578,11 +581,14 @@ nonisolated enum MashupRenderer {
         }.map(\.bar)
     }
 
+    /// Longest silence allowed in the intro loop's drums, seconds: under the quality gate's 0.6 s.
+    static let introLoopMaxSilence = 0.5
+
     /// The first steady instrumental window with no bar that is mostly silent drums (more than 60 % of its 50 ms
     /// frames under −55 dB), measured on the drum stem. nil when the song has no steady window.
-    static func introWindow(_ s: MashupSongAnalysis, _ source: MashupStemSource, per: Int, bars n: Int = 8) -> Int? {
+    static func introWindow(_ s: MashupSongAnalysis, _ source: MashupStemSource, per: Int, bars n: Int = 8, withoutGaps: Bool = true) -> Int? {
         let windows = instrumentalWindows(s, per: per, bars: n)
-        let total = source.frames(.drums)
+        let total = source.frames(.drums), span = n * per
         func worst(_ i: Int) -> Double {
             var out = 0.0
             for b in 0..<(n * per) {
@@ -602,7 +608,25 @@ nonisolated enum MashupRenderer {
             }
             return out
         }
-        return windows.first { worst($0) <= 0.6 } ?? windows.first
+        /// The longest silent stretch of the window's drums, source seconds (50 ms frames under −55 dB).
+        func longestSilence(_ i: Int) -> Double {
+            let a = min(Int(s.t(i) * sampleRate), total), e = min(Int(s.t(i + span) * sampleRate), total)
+            guard e > a else { return 0 }
+            let drums = MashupDSP.mono((try? source.read(.drums, a..<e)) ?? [])
+            var longest = 0, run = 0
+            for f in 0..<(drums.count / 2205) {
+                var sum = 0.0
+                for j in (f * 2205)..<((f + 1) * 2205) { sum += Double(drums[j]) * Double(drums[j]) }
+                run = 20 * log10((sum / 2205).squareRoot() + 1e-9) < -55 ? run + 1 : 0
+                longest = max(longest, run)
+            }
+            return Double(longest) * 0.05
+        }
+        // A bar can pass the 60 % limit and still hold over a second of silence (a separated drum stem is truly empty
+        // where the kit rests), which the intro plays with nothing under it. No such window: the prototype's pick.
+        let pick = windows.first { worst($0) <= 0.6 } ?? windows.first
+        guard withoutGaps else { return pick }
+        return windows.first { worst($0) <= 0.6 && longestSilence($0) <= introLoopMaxSilence } ?? pick
     }
 
     // MARK: The mix
@@ -941,7 +965,7 @@ nonisolated enum MashupRenderer {
         let srcLead0 = ls.t(lead.barOf(0))
         let bodyStart = sample(bar: Double(intro))
         let P = plan.teaserBars
-        let introBar = introWindow(ls, input.leadSource, per: lead.per) ?? lead.barOf(0)
+        let introBar = introWindow(ls, input.leadSource, per: lead.per, withoutGaps: options.introLoopWithoutGaps) ?? lead.barOf(0)
         let ending = plan.ending
         let recordEnd = Double(input.leadSource.recordFrames) / SR
         let sourceEnd = ending.sourceEnd
