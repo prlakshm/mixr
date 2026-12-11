@@ -11,6 +11,7 @@
 #   Scripts/run_auto_remix_tests.sh stretch    # time-stretcher (vendored Signalsmith) vs its reference tool; macOS only
 #   Scripts/run_auto_remix_tests.sh mashuprender  # rendered-PCM tests of the mashup renderer on synthetic songs; macOS only
 #   Scripts/run_auto_remix_tests.sh runner     # the mashup engine runner (stems -> plan -> render -> gate) with its models injected; macOS only
+#   Scripts/run_auto_remix_tests.sh landing    # when Auto uses the mashup engine and how a mashup lands on the timeline (track-list rules, no audio)
 #
 # MIXR_GATE_FIXTURE_DIR=<dir> with `gate` also writes the synthetic fixtures
 # as WAV for Scripts/render_gate_parity.py (the Python oracle).
@@ -144,6 +145,11 @@ WHICH="${1:-all}"
 
 if [[ "$WHICH" == "pipeline" || "$WHICH" == "all" ]]; then
   run_harness "$ROOT/DevTests/AutoRemixPipelineTests.swift" "$BIN_DIR"/mixr_auto_remix_tests
+fi
+
+if [[ "$WHICH" == "landing" || "$WHICH" == "all" ]]; then
+  run_harness "$ROOT/DevTests/MashupAutoLandingTests.swift" "$BIN_DIR"/mixr_mashup_landing_tests \
+    "$ROOT/Mixr/Models/MashupAutoLanding.swift"
 fi
 
 if [[ "$WHICH" == "render" || "$WHICH" == "all" ]]; then

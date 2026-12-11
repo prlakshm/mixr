@@ -2,6 +2,7 @@ import SwiftUI
 import SwiftData
 import UniformTypeIdentifiers
 import UIKit
+import AVFoundation
 
 // MARK: - Screen Layout Constants
 
@@ -374,6 +375,13 @@ struct TimelineScreen: View {
     @State private var tourMixBaseline: [UUID: TourMix] = [:]
     @State private var isExporting = false
     @State private var autoErrorMessage: String?
+    /// The running Auto, so the mashup's Cancel can stop it.
+    @State private var autoTask: Task<Void, Never>?
+    /// An automatic mashup is being made (minutes): its own card with progress and Cancel replaces the spinner.
+    @State private var isMashupRunning = false
+    @StateObject private var mashupProgress = MashupAutoProgress()
+    /// One line shown after Auto fell back from the mashup engine to the standard arrangement.
+    @State private var autoNoticeMessage: String?
     @State private var exportErrorMessage: String?
     @State private var importErrorMessage: String?
     @State private var showProjectMenu = false
@@ -911,7 +919,13 @@ struct TimelineScreen: View {
         }
 
         // Auto / Export loading — same full-screen spinner.
-        if isAutoRunning || isExporting {
+        if isMashupRunning {
+            MashupProgressAlert(scale: alertScale, line: mashupProgress.line, fraction: mashupProgress.fraction) {
+                autoTask?.cancel()
+            }
+            .zIndex(80)
+            .transition(.opacity)
+        } else if isAutoRunning || isExporting {
             MixrAutoLoadingOverlay(
                 accessibilityLabelText: isExporting ? "Exporting" : "Auto is running",
                 title: isExporting ? "Exporting…" : "Remixing…"
@@ -931,6 +945,23 @@ struct TimelineScreen: View {
 
                 AutoRemixErrorSheet(scale: alertScale, message: message) {
                     withAnimation(MixrMotion.overlay) { autoErrorMessage = nil }
+                }
+            }
+            .zIndex(86)
+            .transition(.opacity.combined(with: .scale(scale: 0.96)))
+        }
+
+        // Auto made the standard arrangement instead of a mashup: one line saying so.
+        if let message = autoNoticeMessage {
+            ZStack {
+                Color.black.opacity(0.52)
+                    .ignoresSafeArea()
+                    .onTapGesture {
+                        withAnimation(MixrMotion.overlay) { autoNoticeMessage = nil }
+                    }
+
+                MixrMessageAlert(title: AutoScopeDialog.title, message: message, scale: alertScale) {
+                    withAnimation(MixrMotion.overlay) { autoNoticeMessage = nil }
                 }
             }
             .zIndex(86)
@@ -1196,7 +1227,7 @@ struct TimelineScreen: View {
         }
         let playheadUnit = effectivePlayheadUnit
 
-        Task { @MainActor in
+        autoTask = Task { @MainActor in
             // Just long enough for the overlay to appear before the
             // arrangement work runs on the main actor.
             try? await Task.sleep(for: .milliseconds(250))
@@ -1225,6 +1256,25 @@ struct TimelineScreen: View {
     /// Commits undo only after a successful apply; failures leave the timeline
     /// untouched and show an error sheet.
     private func runEntireProjectAuto() async {
+        // Exactly two songs: the mashup engine. A mashup that passed its quality check lands on a new track; when
+        // none passed (or the engine could not run) Auto goes on to the standard arrangement below and says so in
+        // one line afterwards.
+        var fallBackNotice: String?
+        if let pair = MashupAutoLanding.pair(in: library.tracks) {
+            switch await runMashupAuto(first: pair.first, second: pair.second) {
+            case .landed:
+                withAnimation(MixrMotion.overlay) { isAutoRunning = false }
+                timelineStartRequest += 1
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                return
+            case .cancelled:
+                withAnimation(MixrMotion.overlay) { isAutoRunning = false }
+                return
+            case .fellBack(let notice):
+                fallBackNotice = notice
+            }
+        }
+
         let originalTracks = library.tracks
         let seed = UInt64(Date().timeIntervalSince1970)
 
@@ -1273,6 +1323,9 @@ struct TimelineScreen: View {
             library.commitGestureEdit()
             timelineStartRequest += 1
             UINotificationFeedbackGenerator().notificationOccurred(.success)
+            if let fallBackNotice {
+                withAnimation(MixrMotion.overlay) { autoNoticeMessage = fallBackNotice }
+            }
 
         case .failure(let message):
             // Nothing was applied, so there is nothing to revert (reverting
@@ -1282,6 +1335,77 @@ struct TimelineScreen: View {
                 autoErrorMessage = message
             }
             UINotificationFeedbackGenerator().notificationOccurred(.error)
+        }
+    }
+
+    private enum MashupAutoEnd {
+        case landed
+        case cancelled
+        /// The standard arrangement is next; the line to show once it has landed.
+        case fellBack(String?)
+    }
+
+    /// Runs the mashup engine on the two songs (the first leads) and lands a mix that passed its quality check.
+    /// Nothing on the timeline changes unless a mix lands.
+    private func runMashupAuto(first: MixrTrack, second: MixrTrack) async -> MashupAutoEnd {
+        let fm = FileManager.default
+        func notice(_ reason: String) -> String? { MashupAutoOutcome.fallBack(.engineError(reason)).notice }
+        guard let firstURL = first.url, let secondURL = second.url,
+              let store = ImportedAudioStore.directory,
+              let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask).first
+        else { return .fellBack(notice("no place to work in")) }
+
+        // Stems and analyses (100 to 200 MB a song) go to Caches, which iOS may clear; the mix is kept with the
+        // imported songs.
+        let cache = caches.appendingPathComponent("MashupEngine", isDirectory: true)
+        let output = store.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        do {
+            try fm.createDirectory(at: cache, withIntermediateDirectories: true)
+            try fm.createDirectory(at: output, withIntermediateDirectories: true)
+        } catch {
+            return .fellBack(notice(String(describing: error)))
+        }
+
+        mashupProgress.reset()
+        withAnimation(MixrMotion.overlay) { isMashupRunning = true }
+        // The run takes minutes and stops if the screen locks.
+        UIApplication.shared.isIdleTimerDisabled = true
+        defer {
+            UIApplication.shared.isIdleTimerDisabled = false
+            withAnimation(MixrMotion.overlay) { isMashupRunning = false }
+        }
+
+        func song(_ track: MixrTrack, _ url: URL) -> MashupAutoSong {
+            MashupAutoSong(id: track.id, audioFile: url, title: track.title,
+                           artist: track.artist == "Unknown Artist" ? nil : track.artist)
+        }
+        var options = MashupRunnerOptions()
+        if let riser = SoundEffectLibrary.definition(for: "riser")?.bundledURL,
+           let audio = try? MashupWAV.read(riser), audio.sampleRate == 44_100 {
+            options.riser = audio.channels
+        }
+        let progress = mashupProgress
+        do {
+            let outcome = try await MashupAutoService.run(
+                first: song(first, firstURL), second: song(second, secondURL),
+                cacheDirectory: cache, outputDirectory: output, options: options, stages: .live(),
+                progress: { report in Task { @MainActor in progress.update(report) } }
+            )
+            guard case .mashup(let result) = outcome else {
+                try? fm.removeItem(at: output)
+                return .fellBack(outcome.notice)
+            }
+            guard let file = try? AVAudioFile(forReading: result.mixURL), file.length > 0 else {
+                try? fm.removeItem(at: output)
+                return .fellBack(notice("the mix cannot be read back"))
+            }
+            let seconds = Double(file.length) / file.processingFormat.sampleRate
+            library.landMashup(mix: result.mixURL, seconds: seconds, bpm: result.plan.settings.bpm, first: first, second: second)
+            return .landed
+        } catch {
+            // Cancelled: the service has already deleted any mix.
+            try? fm.removeItem(at: output)
+            return .cancelled
         }
     }
 }

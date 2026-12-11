@@ -189,6 +189,20 @@ final class TrackLibrary: ObservableObject {
         }
     }
 
+    // MARK: - Automatic mashup
+
+    /// Lands a finished automatic mashup as one undoable edit: a new track on top holding the mix, the two songs it was
+    /// made from muted (MashupAutoLanding.land).
+    func landMashup(mix: URL, seconds: Double, bpm: Int?, first: MixrTrack, second: MixrTrack) {
+        let songCount = tracks.filter { !$0.isSFXTrack && $0.mashupOf == nil }.count
+        let trackID = UUID()
+        performEdit("Auto Remix", scope: .tracks) {
+            tracks = MashupAutoLanding.land(mix: mix, seconds: seconds, bpm: bpm, color: colorCycle[songCount % colorCycle.count],
+                                            first: first, second: second, in: tracks, trackID: trackID)
+            selectedTrackID = trackID
+        }
+    }
+
     // MARK: - Selection
 
     func selectTrack(id: UUID) {

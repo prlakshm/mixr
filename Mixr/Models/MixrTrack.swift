@@ -104,6 +104,8 @@ struct MixrTrack: Identifiable, Equatable {
     var url: URL?
     var artworkData: Data?
     var clips: [MixrClip]
+    /// Set on a track that holds a finished automatic mashup: the ids of the two songs it was made from, lead first.
+    var mashupOf: [UUID]? = nil
 
     nonisolated var isSFXTrack: Bool { trackType == .soundEffect }
 
@@ -228,7 +230,7 @@ extension MixrTrack: Codable {
         case id, title, artist, duration, durationSeconds
         case bpm, bpmConfidence, key, keyConfidence
         case color, volume, isMuted, isSoloed, trackType
-        case urlBookmark, urlPath, artworkData, clips
+        case urlBookmark, urlPath, artworkData, clips, mashupOf
     }
 
     init(from decoder: Decoder) throws {
@@ -249,6 +251,7 @@ extension MixrTrack: Codable {
         trackType = try c.decodeIfPresent(TrackType.self, forKey: .trackType) ?? .song
         artworkData = try c.decodeIfPresent(Data.self, forKey: .artworkData)
         clips = try c.decode([MixrClip].self, forKey: .clips)
+        mashupOf = try c.decodeIfPresent([UUID].self, forKey: .mashupOf)
 
         if let bookmark = try c.decodeIfPresent(Data.self, forKey: .urlBookmark) {
             #if canImport(Darwin)
@@ -289,6 +292,7 @@ extension MixrTrack: Codable {
         try c.encode(trackType, forKey: .trackType)
         try c.encodeIfPresent(artworkData, forKey: .artworkData)
         try c.encode(clips, forKey: .clips)
+        try c.encodeIfPresent(mashupOf, forKey: .mashupOf)
 
         if let url {
             #if canImport(Darwin)
