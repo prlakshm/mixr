@@ -201,7 +201,8 @@ if [[ "$WHICH" == "runner" || "$WHICH" == "all" ]]; then
       "$ROOT/Mixr/Models/BeatTrackerDSP.swift" \
       "$ROOT/Mixr/Models/AutoRenderMeters.swift" \
       "$ROOT/Mixr/Models/AutoRenderQualityGate.swift" \
-      "$ROOT/Mixr/Models/MashupEngineRunner.swift"
+      "$ROOT/Mixr/Models/MashupEngineRunner.swift" \
+      "$ROOT/Mixr/Models/MashupAutoService.swift"
   else
     echo "Skipping the engine runner harness: it needs Accelerate (macOS)."
   fi
