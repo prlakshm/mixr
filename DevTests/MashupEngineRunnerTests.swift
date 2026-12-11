@@ -686,5 +686,57 @@ if want("privacy") {
     check("privacy: no word text in analysis.json, cache.json or the plan", !found && !plan.contains(sentinel) && scanned >= 4, "\(scanned) json files scanned")
 }
 
+// MARK: - 9. The service behind Auto
+
+print("\n== auto service")
+if want("service") {
+    final class Box<T>: @unchecked Sendable { var value: T; init(_ v: T) { value = v } }
+    let a = MashupAutoSong(id: UUID(), audioFile: try audioFile("synth-lead-ring"), title: nil, artist: nil), b = MashupAutoSong(id: UUID(), audioFile: try audioFile("synth-guest"), title: nil, artist: nil)
+    let fixtureIDs = [a.id.uuidString: leadSong, b.id.uuidString: guestSong]
+    func serviceStages() -> MashupEngineStages {
+        var stages = fixtureStages(Counter())
+        stages.analyze = { input in var x = fixtureIDs[input.id]!.analysis; x.id = input.id; return x }
+        return stages
+    }
+    let cache = root.appendingPathComponent("service-cache"), out = root.appendingPathComponent("service-out")
+    let stale = cache.appendingPathComponent(UUID().uuidString), other = cache.appendingPathComponent("not-a-song")
+    for d in [stale, other] { try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true) }
+    func service(_ first: MashupAutoSong, _ second: MashupAutoSong, _ stages: MashupEngineStages, cancelAtOnce: Bool = false) -> Result<MashupAutoOutcome, Error> {
+        let box = Box<Result<MashupAutoOutcome, Error>?>(nil), done = DispatchSemaphore(value: 0), options = baseOptions
+        let task = Task.detached {
+            do { box.value = .success(try await MashupAutoService.run(first: first, second: second, cacheDirectory: cache, outputDirectory: out, options: options, stages: stages)) } catch { box.value = .failure(error) }
+            done.signal()
+        }
+        if cancelAtOnce { task.cancel() }
+        done.wait()
+        return box.value!
+    }
+    func mixes() -> Int { ((try? FileManager.default.contentsOfDirectory(atPath: out.path)) ?? []).filter { $0.hasSuffix(".wav") }.count }
+
+    if case .success(let outcome) = service(a, b, serviceStages()), case .mashup(let r) = outcome {
+        check("service: a passing pair comes back as a mashup with its mix on disk and no notice", r.outcome == .passed && FileManager.default.fileExists(atPath: r.mixURL.path) && outcome.notice == nil)
+        check("service: the first picked song leads", r.plan.settings.lead == a.id.uuidString)
+    } else { check("service: a passing pair comes back as a mashup", false) }
+    check("service: folders of other songs are removed from the cache, anything else is left alone", !FileManager.default.fileExists(atPath: stale.path) && FileManager.default.fileExists(atPath: other.path))
+    if case .success(.mashup(let r)) = service(b, a, serviceStages()) { check("service: picked the other way round, the other song leads", r.plan.settings.lead == b.id.uuidString) } else { check("service: the swapped pair comes back as a mashup", false) }
+
+    let before = mixes()
+    var failing = serviceStages()
+    failing.gate = { r in
+        var g = AutoRenderQualityGate.evaluate(MashupRenderChecks.gateInput(r))
+        g.checks.append(.init(id: .silentGap, measured: 9, limit: 0.6, passed: false, blocking: true, detail: "forced"))
+        return (g, MashupRenderChecks.evaluate(r))
+    }
+    if case .success(let outcome) = service(a, b, failing), case .fallBack(.qualityCheck(let names)) = outcome {
+        check("service: a pair no attempt passes falls back, names the failed check and has a one-line notice", names.contains("silentGap") && outcome.notice?.contains("quality check") == true && outcome.notice?.contains("\n") == false, names.joined(separator: ", "))
+    } else { check("service: a pair no attempt passes falls back", false) }
+    check("service: the failed mix is deleted, not returned", mixes() == before, "\(before) -> \(mixes())")
+    var broken = serviceStages()
+    broken.plan = { _, _, _ in throw Boom() }
+    if case .success(let outcome) = service(a, b, broken), case .fallBack(.engineError) = outcome { check("service: a stage error falls back with a notice", outcome.notice != nil) } else { check("service: a stage error falls back", false) }
+    if case .failure(let e) = service(a, b, serviceStages(), cancelAtOnce: true) { check("service: a cancelled run throws CancellationError and is not a fallback", e is CancellationError, "\(e)") } else { check("service: a cancelled run throws", false) }
+    check("service: nothing is left behind by the failed, broken and cancelled runs", mixes() == before)
+}
+
 print("\n\(passes) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)
