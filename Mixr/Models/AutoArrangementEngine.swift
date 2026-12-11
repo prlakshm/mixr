@@ -279,10 +279,11 @@ enum AutoArrangementEngine {
     static func arrange(
         tracks: [MixrTrack],
         scope: AutoScope,
-        playheadUnit: CGFloat
+        playheadUnit: CGFloat,
+        signals: [UUID: SongSignalFeatures] = [:]
     ) -> [MixrTrack] {
         var editor = TimelineEditor(tracks: tracks)
-        let analyses = analyzeSongs(tracks)
+        let analyses = analyzeSongs(tracks, signals: signals)
 
         switch scope {
         case .selectedClip(let clipID):
@@ -298,10 +299,13 @@ enum AutoArrangementEngine {
         return editor.tracks
     }
 
-    private static func analyzeSongs(_ tracks: [MixrTrack]) -> [UUID: SongAnalysis] {
+    private static func analyzeSongs(
+        _ tracks: [MixrTrack],
+        signals: [UUID: SongSignalFeatures]
+    ) -> [UUID: SongAnalysis] {
         var result: [UUID: SongAnalysis] = [:]
         for track in tracks where !track.isSFXTrack {
-            result[track.id] = SongAnalyzer.analyze(track: track)
+            result[track.id] = SongAnalyzer.analyze(track: track, signal: signals[track.id])
         }
         return result
     }
@@ -669,7 +673,10 @@ enum AutoArrangementEngine {
         // Candidate phrase boundaries strictly inside the clip.
         let songLow = clip.songSeconds(atUnit: clip.start + margin)
         let songHigh = clip.songSeconds(atUnit: clipEnd - margin)
-        let candidates = analysis.phraseBoundaries.filter { $0 > songLow && $0 < songHigh }
+        // No trustworthy measured grid: no internal cut (AGENTS.md).
+        let candidates = analysis.gridIsMeasured
+            ? analysis.phraseBoundaries.filter { $0 > songLow && $0 < songHigh }
+            : []
 
         let targetSong: Double?
         if let focusUnit {
@@ -764,7 +771,7 @@ enum AutoArrangementEngine {
         maxTrimSeconds: Double,
         editor: inout TimelineEditor
     ) {
-        guard let clip = editor.clip(clipID) else { return }
+        guard analysis.gridIsMeasured, let clip = editor.clip(clipID) else { return }
         let endSong = clip.songSeconds(atUnit: clip.start + clip.length)
         let phrase = analysis.phraseFloor(of: endSong)
         guard phrase > clip.sourceOffsetSeconds, endSong - phrase <= maxTrimSeconds else { return }
@@ -779,7 +786,7 @@ enum AutoArrangementEngine {
         analysis: SongAnalysis,
         editor: inout TimelineEditor
     ) {
-        guard let clip = editor.clip(clipID) else { return }
+        guard analysis.gridIsMeasured, let clip = editor.clip(clipID) else { return }
         let endSong = clip.songSeconds(atUnit: clip.start + clip.length)
         let mixOut = analysis.mixOutPoints
             .filter { $0 < endSong && endSong - $0 <= 16 && $0 > clip.sourceOffsetSeconds }

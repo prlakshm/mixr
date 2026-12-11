@@ -1240,11 +1240,23 @@ struct TimelineScreen: View {
             case .planPipeline:
                 await runEntireProjectAuto()
             case .arrangementEngine:
+                // Measure first: cuts and trims need a real beat grid.
+                var signals: [UUID: SongSignalFeatures] = [:]
+                for track in library.tracks where !track.isSFXTrack && !track.clips.isEmpty {
+                    guard let url = track.url else { continue }
+                    if let features = await MixrAudioAnalyzer.extractSignalFeatures(
+                        url: url,
+                        bpmHint: track.bpm.map(Double.init)
+                    ) {
+                        signals[track.id] = features
+                    }
+                }
                 library.beginGestureEdit("Auto Remix", scope: .tracks)
                 let arranged = AutoArrangementEngine.arrange(
                     tracks: library.tracks,
                     scope: scope,
-                    playheadUnit: playheadUnit
+                    playheadUnit: playheadUnit,
+                    signals: signals
                 )
                 withAnimation(MixrMotion.overlay) {
                     library.tracks = arranged
