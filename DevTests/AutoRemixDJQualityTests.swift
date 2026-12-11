@@ -1028,6 +1028,11 @@ do {
         let nearSplit = clicks.filter { abs($0 - splitT) < 0.05 }.count
         let hole = joinTrough(mix, at: splitT)
         let around = level(mix, splitT - 0.025, splitT + 0.025)
+        // Why levels and not samples: the split falls between two samples of the source, and this offline mixdown
+        // reads a source position between samples by linear interpolation. Measured on this fixture: identical
+        // samples before the split; after it no lag (0 samples) and no gain (−0.1 dB) explains the difference,
+        // which is the interpolation's loss of the very top end (residual −19 dB). The pieces themselves abut
+        // exactly: the right piece's source offset is the left piece's length (TimelineEditor.splitClip).
         var winDiff = 0.0
         var w = splitT - 1.0
         while w < splitT + 2.0 {
