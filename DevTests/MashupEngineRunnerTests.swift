@@ -252,6 +252,19 @@ func ladderRender(_ plan: MashupPlan) throws -> (render: MashupRender, gate: Aut
     let r = try MashupRenderer.render(input, options: o)
     return (r, AutoRenderQualityGate.evaluate(MashupRenderChecks.gateInput(r)))
 }
+/// One option by itself on a pair whose default render fails the real gate: the plan with only that option set, rendered and gated
+/// as the runner does. This shows the option answers the failure. It does not show the ladder reaching it: on these pairs an
+/// earlier step already passes, and the order of the steps is covered by the injected failures below.
+func optionAlone(_ result: MashupRunnerResult, lead: SynthSong, guest: SynthSong, _ set: (inout MashupSaferOptions) -> Void) throws
+    -> (plan: MashupPlan, gate: AutoRenderQualityGate.Report, glitches: MashupRenderChecks.Result) {
+    var o = baseOptions.planner
+    set(&o.safer)
+    let plan = try MashupPlanner.plan(result.analyses[0], result.analyses[1], options: o)
+    var ro = baseOptions.renderer
+    ro.keepTaps = true
+    let r = try MashupRenderer.render(MashupRenderInput(plan: plan, lead: result.analyses[0], guest: result.analyses[1], leadStems: lead.stems, guestStems: guest.stems, riser: baseOptions.riser), options: ro)
+    return (plan, AutoRenderQualityGate.evaluate(MashupRenderChecks.gateInput(r)), MashupRenderChecks.evaluate(r))
+}
 func ladderRequest(_ name: String, maxRetries: Int = 4, lead: SynthSong = ladderLead, guest: SynthSong = ladderGuest) throws -> MashupRunnerRequest {
     var o = baseOptions
     o.maxRetries = maxRetries
@@ -441,6 +454,12 @@ if want("ladder") {
               "placed \(placed), dropped \(dropped)")
         check("real failure: the passing render is clean at the dropped turn (gate passes: silence, clicks, loudness jump, peaks)", result.finalGate.passed && result.attempts[1].glitches.passed)
         print(result.finalGate.text)
+        // Step 4 by itself on the same failure: the lead whole, the guest only in the turns that showed no failure.
+        let kept = Set(a0.plan.turns.indices).subtracting(placed)
+        let alone = try optionAlone(result, lead: rl, guest: rg) { $0.continuous = true; $0.keptTurns = kept }
+        check("real failure (step 4): the default render fails the real gate on silentGap; continuousPlacement alone keeps only the passing turns and the whole gate passes",
+              gap?.passed == false && !kept.isEmpty && alone.plan.turns.count == kept.count && alone.plan.backgroundLayers.isEmpty && alone.gate.check(.silentGap)?.passed == true && alone.gate.passed && alone.glitches.passed,
+              "gap \(gap?.measured ?? -1) s -> \(alone.gate.check(.silentGap)?.measured ?? -1) s; turns \(a0.plan.turns.count) -> \(alone.plan.turns.count)\n\(alone.gate.text)")
         try? FileManager.default.removeItem(at: root.appendingPathComponent("ladder-work-\(rl.analysis.id)-\(rg.analysis.id)"))
         try? FileManager.default.removeItem(at: root.appendingPathComponent("ladder-real-out"))
     }
@@ -466,6 +485,11 @@ if want("ladder") {
         check("real failure (step 1): the whole real gate passes on the step-1 render (no clipping, silence, clicks, loudness jump, competing voices or overlap)", result.finalGate.passed && result.attempts[1].glitches.passed, result.finalGate.text)
         print(a0.gate.text)
         print(result.finalGate.text)
+        // Step 3 by itself on the same failure: whole records trade places, so no two voices are ever layered.
+        let alone = try optionAlone(result, lead: ladderLead, guest: rg) { $0.forceSwitch = true }
+        check("real failure (step 3): the default render fails the real gate on competingVoices and handoffOverlap; switchWholePair alone passes the whole gate",
+              comp?.passed == false && over?.passed == false && alone.plan.settings.style == .switchRecords && alone.plan.settings.lead == a0.plan.settings.lead && alone.gate.passed && alone.glitches.passed,
+              "competing \(comp?.measured ?? -1) s -> \(alone.gate.check(.competingVoices)?.measured ?? -1) s, worst handoff \(over?.measured ?? -1) s -> \(alone.gate.check(.handoffOverlap)?.measured ?? -1) s\n\(alone.gate.text)")
         try? FileManager.default.removeItem(at: root.appendingPathComponent("ladder-work-\(ladderLead.analysis.id)-\(rg.analysis.id)"))
         try? FileManager.default.removeItem(at: root.appendingPathComponent("ladder-real-s1-out"))
     }
