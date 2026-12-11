@@ -27,6 +27,16 @@
 			additionalCompilerFlagsByRelativePath = {
 				ThirdParty/Signalsmith/MixrSignalsmithShim.cpp = "-O2";
 			};
+			membershipExceptions = (
+				"Resources/BeatTracker/BeatThis-w8.mlpackage",
+				"Resources/BeatTracker/LICENSE-beat_this.txt",
+				"Resources/StemSeparation/LICENSE-Spleeter.txt",
+				"Resources/StemSeparation/StemSeparatorWeights-bass.bin",
+				"Resources/StemSeparation/StemSeparatorWeights-drums.bin",
+				"Resources/StemSeparation/StemSeparatorWeights-other.bin",
+				"Resources/StemSeparation/StemSeparatorWeights-vocals.bin",
+				Resources/StemSeparation/StemSeparatorWeights.json,
+			);
 			target = 834306AD2FE6227D00951AF8 /* Mixr */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -338,7 +348,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 14;
+				CURRENT_PROJECT_VERSION = 15;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = YES;
 				DEVELOPMENT_TEAM = RQ84W55P8T;
 				ENABLE_PREVIEWS = YES;
@@ -376,7 +386,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 14;
+				CURRENT_PROJECT_VERSION = 15;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = YES;
 				DEVELOPMENT_TEAM = RQ84W55P8T;
 				ENABLE_PREVIEWS = YES;
@@ -412,7 +422,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 14;
+				CURRENT_PROJECT_VERSION = 15;
 				DEVELOPMENT_TEAM = RQ84W55P8T;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 1.1;
@@ -430,7 +440,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 14;
+				CURRENT_PROJECT_VERSION = 15;
 				DEVELOPMENT_TEAM = RQ84W55P8T;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 1.1;
