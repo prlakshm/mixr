@@ -177,14 +177,8 @@ final class MixrPlaybackEngine: ObservableObject {
     func syncTracks(_ tracks: [MixrTrack], projectBPM: Int? = nil) {
         snapshot = tracks
         if let projectBPM { self.projectBPM = Double(projectBPM) }
-        totalDurationSeconds = MixrTimeline.remixDurationSeconds(tracks: tracks)
-
         if tracks.isEmpty && isPlaying { pause() }
-
-        if currentTimeSeconds > totalDurationSeconds {
-            currentTimeSeconds = totalDurationSeconds
-            if isPlaying { pause() }
-        }
+        refreshDuration(tracks)
 
         guard !isPartyModeScreenshotVerification else { return }
 
@@ -220,9 +214,23 @@ final class MixrPlaybackEngine: ObservableObject {
     func applyMixSettings(from tracks: [MixrTrack], projectBPM: Int? = nil) {
         snapshot = tracks
         if let projectBPM { self.projectBPM = Double(projectBPM) }
+        // Mute and solo change where the audible audio ends.
+        refreshDuration(tracks)
         if !isPlaying {
             // Keep node parameters current so play() starts correct.
             applyTickParameters(at: currentTimeSeconds, force: true)
+        }
+    }
+
+    /// The project plays (and exports) up to the end of the last clip that
+    /// can be heard: a muted song that runs longer than the rest adds no
+    /// silence. A playhead left past the new end moves back to it.
+    private func refreshDuration(_ tracks: [MixrTrack]) {
+        let total = MixrTimeline.audibleDurationSeconds(tracks: tracks)
+        if total != totalDurationSeconds { totalDurationSeconds = total }
+        if currentTimeSeconds > total {
+            currentTimeSeconds = total
+            if isPlaying { pause() }
         }
     }
 
