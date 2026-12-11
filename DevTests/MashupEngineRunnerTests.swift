@@ -11,9 +11,7 @@ import Foundation
 // pass and failure below is read off rendered PCM (and, where a failure is forced, off the gate's report on it).
 //
 //   pass path        renders, writes a 24-bit WAV that equals the renderer's own output, and the file passes the gate
-//   gate failure     a forced failure ends as gateFailed with the attempt, the unsupported steps and the mix kept;
-//                    the control: a clipped copy of the real render fails the real gate (the check can fail)
-//   retry loop       a supported step re-renders with the changed option; at most two retries; none when nothing is supported
+//   safer-plan ladder  four steps in a fixed order, each re-rendered and re-gated; the plan records the step used
 //   stage errors     typed by stage and song
 //   cancellation     stops between stages and inside a stage that polls; the async entry point cancels
 //   cache            a second run does not call separation, the beat tracker or the analyzer; changed inputs recompute
@@ -59,6 +57,10 @@ let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("
 try? FileManager.default.removeItem(at: root)
 try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
 defer { try? FileManager.default.removeItem(at: root) }
+// The folder holds full-length WAVs (up to gigabytes): it goes when the process ends, however it ends (a failed `try` at the
+// top level and `exit` skip the `defer`, `atexit` does not).
+let rootPath = root.path
+atexit { try? FileManager.default.removeItem(atPath: rootPath) }
 
 // MARK: - Fixtures
 
@@ -210,88 +212,302 @@ if want("pass") {
     check("control: a clipped copy of the same render fails the real gate and asks to reduce gain", !loud.passed && loud.saferPlan.contains(.reduceGain), loud.saferPlan.map(\.rawValue).joined(separator: ", "))
 }
 
-// MARK: - 2. A gate failure
+// MARK: - 2. The safer-plan ladder
 
-print("\n== gate failure")
-if want("fail") {
-    let c = Counter()
-    var stages = fixtureStages(c)
+// Two pairs. The first is layered: its default plan has two guest turns (chorus over chorus at the edges) and a background voice
+// under the last chorus, and its default render passes the real gate, so the failures used on it are forced on the real gate's
+// report (a structured check, as the gate reports it) or made in the rendered PCM (a second of silence inside a turn). The second
+// ("real failure") is a switched pair whose own default render FAILS the real gate on silentGap, and passes after step 2.
+// Step 1 now has a real failure too (\"real failure (step 1)\": a guest record mastered far under the lead's). What this suite still does
+// not show: a synthetic pair whose own default render fails the real gate AND whose steps 1 and 2 plans also fail (needed to reach
+// step 3), or whose steps 1-3 fail (step 4); those two steps are shown on plans and PCM quality, and turned into a pass only on forced
+// failures; see the commit message for the measurements behind that.
+print("\n== safer-plan ladder")
+let ladderLead = MashupRenderFixtures.lead("pl1", tail: "o")
+let ladderGuest = MashupRenderFixtures.make(SynthSongSpec(id: "pg1", bpm: 112, pattern: "ivvccccvvccccvvcc", root: 146.83, pitchClass: 2, timbre: 5, seed: 23,
+                                                         harmonics: [1, 0.2, 0.4, 0.1]))
+func ladderStages(_ c: Counter = Counter(), lead: SynthSong = ladderLead, guest: SynthSong = ladderGuest) -> MashupEngineStages {
+    let map = [lead.analysis.id: lead, guest.analysis.id: guest]
+    var stages = MashupEngineStages.core
+    stages.separate = { audio, directory, _, _ in
+        let song = map[audio.deletingPathExtension().lastPathComponent]!
+        for stem in MashupStem.allCases { try MashupWAV.writeFloat(song.stems[stem], sampleRate: 44_100, to: directory.appendingPathComponent("\(stem.rawValue).wav")) }
+    }
+    stages.barStarts = { audio, _ in map[audio.deletingPathExtension().lastPathComponent]!.analysis.bars.map(\.t) }
+    stages.analyze = { map[$0.id]!.analysis }
     let render = stages.render
     stages.render = { c.bump("render"); return try render($0, $1) }
-    stages.gate = { forcedFailure($0, [.samplePeak, .backingHoles, .layerGap, .samplePeak]) }
-    let result = try MashupEngineRunner.runBlocking(try request("fail", options: baseOptions), stages: stages)
-    let a = result.attempts[0]
-    check("fail: outcome gateFailed after one attempt and one render (nothing is supported, so nothing is re-rendered)", result.outcome == .gateFailed && result.attempts.count == 1 && c["render"] == 1,
-          "\(result.outcome.rawValue), \(result.attempts.count) attempt(s), \(c["render"]) render(s)")
-    check("fail: the unsupported steps are recorded in the order of the failures, once each, none applied",
-          a.unsupportedSteps == [.reduceGain, .continuousPlacement, .switchInsteadOfLayer] && a.appliedSteps.isEmpty && a.skippedSteps.isEmpty, a.unsupportedSteps.map(\.rawValue).joined(separator: ", "))
-    let file = try MashupWAV.read(result.mixURL)
-    check("fail: the mix, the plan, the render report and the gate report are all returned", file.channels[0].count > 44_100 * 10 && !result.finalGate.passed && result.renderReport.duration > 10 && result.plan.settings.lead == leadSong.analysis.id)
-    for step in [Step.reduceGain, .continuousPlacement, .fewerHandoffs, .switchInsteadOfLayer, .playRecordEnding] {
-        check("shipping mapping: \(step.rawValue) has no planner or renderer option today", MashupSaferPlanMapping.shipping.adjustment(step) == nil)
-    }
-    // A glitch-check failure is a gate failure too, with no step to try.
-    var glitchStages = fixtureStages(Counter())
-    glitchStages.gate = { r in
-        var g = MashupRenderChecks.evaluate(r)
-        g.checks.append(.init(name: "forced glitch", passed: false, detail: "forced"))
-        return (AutoRenderQualityGate.evaluate(MashupRenderChecks.gateInput(r)), g)
-    }
-    let g = try MashupEngineRunner.runBlocking(try request("glitch", options: baseOptions), stages: glitchStages)
-    check("fail: a failed glitch check alone is gateFailed, named on the attempt, with no safer-plan step", g.outcome == .gateFailed && g.attempts[0].failedGlitchChecks == ["forced glitch"] && g.attempts[0].unsupportedSteps.isEmpty)
+    return stages
+}
+func ladderPlan(_ safer: MashupSaferOptions = MashupSaferOptions()) throws -> MashupPlan {
+    var o = MashupPlanner.Options()
+    o.firstPickedLeads = true
+    o.safer = safer
+    return try MashupPlanner.plan(ladderLead.analysis, ladderGuest.analysis, options: o)
+}
+func ladderRender(_ plan: MashupPlan) throws -> (render: MashupRender, gate: AutoRenderQualityGate.Report) {
+    let input = MashupRenderInput(plan: plan, lead: ladderLead.analysis, guest: ladderGuest.analysis, leadStems: ladderLead.stems, guestStems: ladderGuest.stems, riser: riser)
+    var o = MashupRenderer.Options()
+    o.keepTaps = true
+    let r = try MashupRenderer.render(input, options: o)
+    return (r, AutoRenderQualityGate.evaluate(MashupRenderChecks.gateInput(r)))
+}
+/// One option by itself on a pair whose default render fails the real gate: the plan with only that option set, rendered and gated
+/// as the runner does. This shows the option answers the failure. It does not show the ladder reaching it: on these pairs an
+/// earlier step already passes, and the order of the steps is covered by the injected failures below.
+func optionAlone(_ result: MashupRunnerResult, lead: SynthSong, guest: SynthSong, _ set: (inout MashupSaferOptions) -> Void) throws
+    -> (plan: MashupPlan, gate: AutoRenderQualityGate.Report, glitches: MashupRenderChecks.Result) {
+    var o = baseOptions.planner
+    set(&o.safer)
+    let plan = try MashupPlanner.plan(result.analyses[0], result.analyses[1], options: o)
+    var ro = baseOptions.renderer
+    ro.keepTaps = true
+    let r = try MashupRenderer.render(MashupRenderInput(plan: plan, lead: result.analyses[0], guest: result.analyses[1], leadStems: lead.stems, guestStems: guest.stems, riser: baseOptions.riser), options: ro)
+    return (plan, AutoRenderQualityGate.evaluate(MashupRenderChecks.gateInput(r)), MashupRenderChecks.evaluate(r))
+}
+func ladderRequest(_ name: String, maxRetries: Int = 4, lead: SynthSong = ladderLead, guest: SynthSong = ladderGuest) throws -> MashupRunnerRequest {
+    var o = baseOptions
+    o.maxRetries = maxRetries
+    // One work folder per pair: the stems and analyses are written once and the cache serves every later run of the pair.
+    return try request(name, options: o, work: root.appendingPathComponent("ladder-work-\(lead.analysis.id)-\(guest.analysis.id)"), first: try runnerSong(lead), second: try runnerSong(guest))
+}
+func rms(_ x: [Float], from t0: Double, to t1: Double) -> Double {
+    let a = max(Int(t0 * 44_100), 0), b = min(Int(t1 * 44_100), x.count)
+    guard b > a else { return 0 }
+    var s = 0.0
+    for i in a..<b { s += Double(x[i]) * Double(x[i]) }
+    return (s / Double(b - a)).squareRoot()
 }
 
-// MARK: - 3. The retry loop
+if want("ladder") {
+    let base = try ladderPlan()
+    info("default plan: \(base.settings.style.rawValue), \(base.turns.count) turns, \(base.backgroundLayers.count) layer(s), overlaps \(base.turns.map { "\($0.overlapIn ? 1 : 0)\($0.overlapOut ? 1 : 0)" })")
+    check("ladder: the pair has two turns, a layer and chorus-over-chorus edges to work on", base.settings.style == .layer && base.turns.count == 2 && base.backgroundLayers.count == 1 && base.turns.contains { $0.overlapIn || $0.overlapOut })
 
-print("\n== retry loop")
-if want("retry") {
-    // reduceGain is "supported" here by a renderer option (the entrance), only to exercise the loop.
-    var options = baseOptions
-    options.saferPlan = MashupSaferPlanMapping { step in
-        step == .reduceGain ? .init(planner: nil, renderer: { $0.entrance = .microfade }) : nil
+    // Defaults leave everything as it was: no record, no new key in the JSON, and the same rendered samples.
+    check("ladder: default options leave the plan without a safer record, and the JSON has no such key", base.safer == nil && !String(decoding: planJSON(base), as: UTF8.self).contains("\"safer\""))
+    check("ladder: a plan encoded before the record existed still decodes", (try? JSONDecoder().decode(MashupPlan.self, from: planJSON(base))) != nil)
+    let baseRender = try ladderRender(base)
+    check("ladder: the default pair passes the real gate", baseRender.gate.passed, baseRender.gate.text)
+    let again = try ladderRender(try ladderPlan(MashupSaferOptions()))
+    check("ladder: explicit default safer options render the same samples (live/export parity of the default path)", bitIdentical(baseRender.render.channels, again.render.channels))
+
+    // Each step's plan.
+    var s1 = MashupSaferOptions(); s1.oneVoice = true; s1.cleanHandoffs = [1]; s1.step = "oneVoice"; s1.why = "test"
+    let p1 = try ladderPlan(s1)
+    check("step oneVoice: no layer, the named turn's edges are clean, the other turn is untouched",
+          p1.backgroundLayers.isEmpty && p1.sections.allSatisfy { $0.layer == nil } && !p1.turns[1].overlapIn && !p1.turns[1].overlapOut
+          && p1.turns[0].overlapIn == base.turns[0].overlapIn && p1.turns[0].overlapOut == base.turns[0].overlapOut && p1.turns.count == 2)
+    check("step oneVoice: the plan records the step, why, and what changed", p1.safer?.step == "oneVoice" && p1.safer?.why == "test" && p1.safer?.removedLayer == true && p1.safer?.cleanedTurns == (base.turns[1].overlapIn || base.turns[1].overlapOut ? [1] : []))
+    var s2 = s1; s2.droppedTurns = [1]; s2.step = "dropFailingTurn"
+    let p2 = try ladderPlan(s2)
+    check("step dropFailingTurn: one guest turn left (the other, unchanged), nobody singing from the guest in the dropped span, and it keeps step 1's change",
+          p2.turns.count == 1 && p2.turns[0].leadBlock == base.turns[0].leadBlock && p2.turns[0].guestBlocks == base.turns[0].guestBlocks && p2.backgroundLayers.isEmpty
+          && p2.sections.indices.allSatisfy { i in p2.sections[i].singer == ((base.turns[0].leadBlock..<(base.turns[0].leadBlock + base.turns[0].guestBlocks.count)).contains(i) ? "guest" : nil) }
+          && p2.safer?.droppedTurns == [1] && p2.safer?.storyIndexes == [0])
+    check("step dropFailingTurn: nothing else in the plan moved (ending, peak, bar, tempo, key)",
+          p2.ending.mode == base.ending.mode && p2.ending.outputEnd == base.ending.outputEnd && (p2.peak == nil) == (base.peak == nil) && p2.barSeconds == base.barSeconds && p2.settings.guestSemis == base.settings.guestSemis)
+    var s3 = s2; s3.droppedTurns = []; s3.cleanHandoffs = []; s3.forceSwitch = true; s3.step = "switchWholePair"
+    let p3 = try ladderPlan(s3)
+    check("step switchWholePair: whole records trade, no layers, no overlapping edges, same lead",
+          p3.settings.style == .switchRecords && p3.settings.switchBecause == "safer" && p3.backgroundLayers.isEmpty && p3.turns.allSatisfy { !$0.overlapIn && !$0.overlapOut } && p3.settings.lead == base.settings.lead && p3.safer?.styleForced == true)
+    var s4 = s1; s4.continuous = true; s4.keptTurns = [0]; s4.step = "continuousPlacement"
+    let p4 = try ladderPlan(s4)
+    check("step continuousPlacement: only the kept turn, no layer", p4.turns.count == 1 && p4.turns[0].leadBlock == base.turns[0].leadBlock && p4.backgroundLayers.isEmpty && p4.safer?.storyIndexes == [0])
+
+    // Rendered PCM of each step.
+    let dropped = try ladderRender(p2)
+    let from = base.turns[1].plannedIn, to = base.turns[1].plannedOut
+    let guestBefore = rms(baseRender.render.guestVoice, from: from, to: to), guestAfter = rms(dropped.render.guestVoice, from: from, to: to)
+    let leadBefore = rms(baseRender.render.leadVoice, from: from, to: to), leadAfter = rms(dropped.render.leadVoice, from: from, to: to)
+    info(String(format: "dropped span %.1f–%.1f s: guest voice rms %.4f -> %.4f, lead voice rms %.4f -> %.4f", from, to, guestBefore, guestAfter, leadBefore, leadAfter))
+    check("step dropFailingTurn (PCM): the guest voice is gone from the dropped span and the lead sings through it", guestBefore > 0.01 && guestAfter < 0.001 && leadAfter > 0.01)
+    func gateOK(_ g: AutoRenderQualityGate.Report, _ ids: [AutoRenderQualityGate.CheckID]) -> Bool { ids.allSatisfy { g.check($0)?.passed ?? false } }
+    check("step dropFailingTurn (PCM): no clipping, no silence, no click, no loudness jump introduced at the dropped turn",
+          gateOK(dropped.gate, [.samplePeak, .truePeak, .silentGap, .clicks, .clicksAtEdits, .loudnessJump]), dropped.gate.text)
+    check("step dropFailingTurn (PCM): the whole gate passes", dropped.gate.passed, dropped.gate.text)
+    for (name, plan) in [("oneVoice", p1), ("switchWholePair", p3), ("continuousPlacement", p4)] {
+        let r = try ladderRender(plan)
+        info("\(name) render: gate \(r.gate.passed ? "PASS" : "FAIL")")
+        check("step \(name) (PCM): no clipping, no silent gap, no click at an edit", gateOK(r.gate, [.samplePeak, .truePeak, .silentGap, .clicksAtEdits]), r.gate.text)
     }
-    let c = Counter()
-    let seen = Bag<MashupRenderer.Options.Entrance>()
-    var stages = fixtureStages(c)
-    let render = stages.render
-    stages.render = { input, o in seen.add(o.entrance); return try render(input, o) }
-    stages.gate = { r in seen.all.last == .twoFades ? forcedFailure(r, [.truePeak, .clicks]) : forcedFailure(r, []) }
-    let result = try MashupEngineRunner.runBlocking(try request("retry", options: options), stages: stages)
-    check("retry: one supported step re-renders once with the changed option and then passes", result.outcome == .passed && result.attempts.count == 2 && seen.all == [.twoFades, .microfade],
-          "entrances \(seen.all.map(\.rawValue))")
-    check("retry: the failed attempt records what was applied and what has no option", result.attempts[0].appliedSteps == [.reduceGain] && result.attempts[0].unsupportedSteps == [.continuousPlacement] && !result.attempts[0].passed)
-    let expected = try directRender({ var o = MashupRenderer.Options(); o.entrance = .microfade; return o }())
-    let file = try MashupWAV.read(result.mixURL)
-    check("retry: the mix on disk is the second attempt's render (the microfade entrance), not the first", bitIdentical(file.channels, expected.quantised) && !bitIdentical(file.channels, direct.quantised))
+    check("step oneVoice (PCM): with the layer gone and clean edges, the guest voice never competes more than the default did",
+          (try ladderRender(p1)).gate.check(.competingVoices)!.measured <= baseRender.gate.check(.competingVoices)!.measured + 1e-9)
 
-    // Never more than two retries, however many are asked for.
-    var always = options
-    always.maxRetries = 9
-    let seenAlways = Bag<MashupRenderer.Options.Entrance>()
-    var stubborn = fixtureStages(Counter())
-    let renderAlways = stubborn.render
-    stubborn.render = { input, o in seenAlways.add(o.entrance); return try renderAlways(input, o) }
-    stubborn.gate = { forcedFailure($0, [.truePeak]) }
-    let r2 = try MashupEngineRunner.runBlocking(try request("stubborn", options: always), stages: stubborn)
-    check("retry: a gate that never passes ends gateFailed after three renders (the first and two retries), whatever maxRetries says",
-          r2.outcome == .gateFailed && r2.attempts.count == 3 && seenAlways.all.count == 3 && r2.attempts[2].appliedSteps.isEmpty && r2.attempts[2].skippedSteps == [.reduceGain],
-          "\(r2.attempts.count) attempts; last skipped \(r2.attempts[2].skippedSteps.map(\.rawValue))")
-    var none = baseOptions
-    none.maxRetries = 0
-    let r3 = try MashupEngineRunner.runBlocking(try request("noretry", options: none), stages: { var s = fixtureStages(Counter()); s.gate = { forcedFailure($0, [.truePeak]) }; return s }())
-    check("retry: maxRetries 0 makes one attempt", r3.attempts.count == 1 && r3.outcome == .gateFailed)
+    // Where a failure is: structured on the report, read off the rendered PCM.
+    var hole = baseRender.render
+    let mid = (from + to) / 2
+    for c in hole.channels.indices { for k in Int((mid - 0.6) * 44_100)..<Int((mid + 0.6) * 44_100) { hole.channels[c][k] = 0 } }
+    let holed = AutoRenderQualityGate.evaluate(MashupRenderChecks.gateInput(hole))
+    let gap = holed.check(.silentGap)!
+    check("locate: a second of silence made in turn 2's span fails silentGap with its position, and the runner places it in that turn", !gap.passed && abs((gap.atSeconds ?? -9) - (mid - 0.6)) < 0.3 && MashupEngineRunner.locateFailures(plan: base, gate: holed) == [1],
+          "gap \(gap.measured) s at \(gap.atSeconds ?? -1) s; located \(MashupEngineRunner.locateFailures(plan: base, gate: holed))")
+    check("locate: the real gate lists one overlap per handoff (two per turn) and no failure on the intact render", baseRender.gate.check(.handoffOverlap)?.perHandoff.count == 2 * base.turns.count && MashupEngineRunner.locateFailures(plan: base, gate: baseRender.gate).isEmpty)
+    var overlap = baseRender.gate
+    overlap.checks.append(.init(id: .handoffOverlap, measured: 2.2, limit: 1.5, passed: false, blocking: true, detail: "forced", perHandoff: [0, 0, 0.1, 2.2]))
+    check("locate: a handoff overlap over the limit names the turn that owns the handoff", MashupEngineRunner.locateFailures(plan: base, gate: overlap) == [1])
+    var compete = baseRender.gate
+    compete.checks.append(.init(id: .competingVoices, measured: 7, limit: 6, passed: false, blocking: true, detail: "forced",
+                                atTimes: [Double](stride(from: base.turns[0].handoffOut, to: base.turns[0].handoffOut + 2, by: 0.05)) + [base.turns[1].handoffIn]))
+    check("locate: competing voices name the turn with the most competing seconds", MashupEngineRunner.locateFailures(plan: base, gate: compete) == [0])
 
-    // A planner-side adjustment re-plans.
-    var planned = baseOptions
-    planned.saferPlan = MashupSaferPlanMapping { step in step == .fewerHandoffs ? .init(planner: { $0.finalGuard = false }, renderer: nil) : nil }
-    let planCalls = Counter()
-    var s4 = fixtureStages(Counter())
-    let planStage = s4.plan
-    s4.plan = { a, b, o in planCalls.bump(o.finalGuard ? "guarded" : "unguarded"); return try planStage(a, b, o) }
-    let renders = Counter()
-    s4.gate = { r in renders.bump("gate"); return renders["gate"] == 1 ? forcedFailure(r, [.competingVoices]) : forcedFailure(r, []) }
-    let r4 = try MashupEngineRunner.runBlocking(try request("replan", options: planned), stages: s4)
-    check("retry: a planner option changes the plan before the next render", r4.outcome == .passed && planCalls["guarded"] == 1 && planCalls["unguarded"] == 1 && r4.attempts[0].appliedSteps == [.fewerHandoffs])
+    // The ladder in the runner.
+    let failBlock = base.turns[1].leadBlock
+    func forcedOverlap(_ r: MashupRender) -> (gate: AutoRenderQualityGate.Report, glitches: MashupRenderChecks.Result) {
+        var (g, gl) = (AutoRenderQualityGate.evaluate(MashupRenderChecks.gateInput(r)), MashupRenderChecks.evaluate(r))
+        let turns = r.report.report.turns
+        if let i = turns.firstIndex(where: { $0.block == failBlock }) {
+            var ph = [Double](repeating: 0, count: 2 * turns.count)
+            ph[2 * i] = 2.0
+            g.checks.append(.init(id: .handoffOverlap, measured: 2, limit: 1.5, passed: false, blocking: true, detail: "forced", perHandoff: ph))
+        }
+        _ = gl
+        return (g, MashupRenderChecks.evaluate(r))
+    }
+    do {
+        let c = Counter()
+        var stages = ladderStages(c)
+        stages.gate = { forcedOverlap($0) }
+        let result = try MashupEngineRunner.runBlocking(try ladderRequest("ladder-drop"), stages: stages)
+        let steps = result.attempts.map { $0.step?.rawValue ?? "-" }
+        check("ladder: a turn that fails until it is dropped passes at step 2 after step 1, in that order, one render per step",
+              result.outcome == .passed && steps == ["-", "oneVoice", "dropFailingTurn"] && c["render"] == 3, steps.joined(separator: ", "))
+        check("ladder: the passing plan records the step and why, and the dropped turn", result.plan.safer?.step == "dropFailingTurn" && result.plan.safer?.droppedTurns == [1] && result.plan.safer?.why.contains("handoffOverlap") == true && result.plan.turns.count == 1,
+              result.plan.safer?.why ?? "no record")
+        check("ladder: each attempt keeps its gate text, and the mix on disk is the last attempt's", result.attempts.allSatisfy { !$0.gateText.isEmpty } && !result.attempts[0].gate.passed && result.attempts[2].gate.passed)
+    }
+    do {
+        let c = Counter()
+        var stages = ladderStages(c)
+        stages.gate = { r in
+            var (g, gl) = (AutoRenderQualityGate.evaluate(MashupRenderChecks.gateInput(r)), MashupRenderChecks.evaluate(r))
+            if r.report.style == "layer" { g.checks.append(.init(id: .handoffOverlap, measured: 2, limit: 1.5, passed: false, blocking: true, detail: "forced", perHandoff: [0, 0, 0, 2.0])) }
+            gl = MashupRenderChecks.evaluate(r)
+            return (g, gl)
+        }
+        let result = try MashupEngineRunner.runBlocking(try ladderRequest("ladder-switch"), stages: stages)
+        let steps = result.attempts.map { $0.step?.rawValue ?? "-" }
+        check("ladder: a failure that only a switched pair avoids walks one voice, drop turn, then switch, and stops there",
+              result.outcome == .passed && steps == ["-", "oneVoice", "dropFailingTurn", "switchWholePair"] && c["render"] == 4 && result.plan.settings.style == .switchRecords, steps.joined(separator: ", "))
+        check("ladder: step 3 starts from the story of the new style (the old style's drop is not carried over)", result.plan.safer?.droppedTurns.isEmpty == true && result.plan.safer?.styleForced == true)
+    }
+    do {
+        let c = Counter()
+        var stages = ladderStages(c)
+        stages.gate = { r in
+            var g = AutoRenderQualityGate.evaluate(MashupRenderChecks.gateInput(r))
+            g.checks.append(.init(id: .competingVoices, measured: 7, limit: 6, passed: false, blocking: true, detail: "forced, not placed"))
+            return (g, MashupRenderChecks.evaluate(r))
+        }
+        let result = try MashupEngineRunner.runBlocking(try ladderRequest("ladder-never"), stages: stages)
+        let steps = result.attempts.map { $0.step?.rawValue ?? "-" }
+        let na = result.attempts.flatMap { $0.notApplicable.map { $0.step.rawValue } }
+        check("ladder: a failure that cannot be placed skips the steps that need a place (no render used) and ends gateFailed",
+              result.outcome == .gateFailed && steps == ["-", "oneVoice", "switchWholePair"] && c["render"] == 3 && na == ["dropFailingTurn", "continuousPlacement"], "steps \(steps), not applicable \(na)")
+        check("ladder: the reasons for skipping are recorded", result.attempts.flatMap(\.notApplicable).allSatisfy { !$0.reason.isEmpty })
+        let file = try MashupWAV.read(result.mixURL)
+        check("ladder: the failed result still returns the last attempt's mix and plan", file.channels[0].count > 44_100 * 10 && result.plan.safer?.step == "switchWholePair")
+    }
+    do {
+        let c = Counter()
+        var stages = ladderStages(c)
+        stages.gate = { r in
+            var g = AutoRenderQualityGate.evaluate(MashupRenderChecks.gateInput(r))
+            g.checks.append(.init(id: .clicks, measured: 9, limit: 4, passed: false, blocking: true, detail: "forced"))
+            return (g, MashupRenderChecks.evaluate(r))
+        }
+        let result = try MashupEngineRunner.runBlocking(try ladderRequest("ladder-cap", maxRetries: 1), stages: stages)
+        check("ladder: maxRetries bounds the renders (one retry: two renders)", result.attempts.count == 2 && c["render"] == 2 && result.outcome == .gateFailed)
+        let c0 = Counter()
+        var s0 = ladderStages(c0)
+        s0.gate = stages.gate
+        let r0 = try MashupEngineRunner.runBlocking(try ladderRequest("ladder-zero", maxRetries: 0), stages: s0)
+        check("ladder: maxRetries 0 makes one attempt", r0.attempts.count == 1 && c0["render"] == 1)
+    }
+    do {
+        let c = Counter()
+        var stages = ladderStages(c)
+        stages.gate = { r in
+            var g = MashupRenderChecks.evaluate(r)
+            g.checks.append(.init(name: "forced glitch", passed: false, detail: "forced"))
+            return (AutoRenderQualityGate.evaluate(MashupRenderChecks.gateInput(r)), g)
+        }
+        let result = try MashupEngineRunner.runBlocking(try ladderRequest("ladder-glitch"), stages: stages)
+        check("ladder: a failed glitch check alone is gateFailed, named on the attempt, and no step is tried", result.outcome == .gateFailed && result.attempts.count == 1 && c["render"] == 1 && result.attempts[0].failedGlitchChecks == ["forced glitch"])
+    }
+    // A real failure: the switched pair's own default render fails the real gate on a silent gap inside the second turn.
+    do {
+        let rl = MashupRenderFixtures.switchLead("ps2")
+        let rg = MashupRenderFixtures.make(SynthSongSpec(id: "ps2g", bpm: 112, pattern: "ivvcSccvvcco", root: 146.83, pitchClass: 2, timbre: 0, seed: 23,
+                                                        harmonics: [1, 0.2, 0.4, 0.1]))
+        let c = Counter()
+        let result = try MashupEngineRunner.runBlocking(try ladderRequest("ladder-real", lead: rl, guest: rg), stages: ladderStages(c, lead: rl, guest: rg))
+        let a0 = result.attempts[0]
+        let gap = a0.gate.check(.silentGap)
+        check("real failure: the default render fails the real gate on silentGap (the earlier behaviour fails)", !a0.gate.passed && gap?.passed == false, gap?.detail ?? "no silentGap check")
+        let steps = result.attempts.map { $0.step?.rawValue ?? "-" }
+        check("real failure: step 1 changes nothing for this plan (no layer, no overlap at the failing turn) and is skipped without a render; step 2 passes",
+              result.outcome == .passed && steps == ["-", "dropFailingTurn"] && c["render"] == 2 && result.attempts[1].notApplicable.map { $0.step.rawValue } == ["oneVoice"], "\(steps), renders \(c["render"])")
+        let dropped = result.plan.safer?.droppedTurns ?? []
+        let placed = MashupEngineRunner.locateFailures(plan: a0.plan, gate: a0.gate)
+        check("real failure: the gap is placed in the turn that is dropped, and the record says so", placed == Set(dropped) && dropped.count == 1 && result.plan.safer?.step == "dropFailingTurn" && result.plan.turns.count == a0.plan.turns.count - 1,
+              "placed \(placed), dropped \(dropped)")
+        check("real failure: the passing render is clean at the dropped turn (gate passes: silence, clicks, loudness jump, peaks)", result.finalGate.passed && result.attempts[1].glitches.passed)
+        print(result.finalGate.text)
+        // Step 4 by itself on the same failure: the lead whole, the guest only in the turns that showed no failure.
+        let kept = Set(a0.plan.turns.indices).subtracting(placed)
+        let alone = try optionAlone(result, lead: rl, guest: rg) { $0.continuous = true; $0.keptTurns = kept }
+        check("real failure (step 4): the default render fails the real gate on silentGap; continuousPlacement alone keeps only the passing turns and the whole gate passes",
+              gap?.passed == false && !kept.isEmpty && alone.plan.turns.count == kept.count && alone.plan.backgroundLayers.isEmpty && alone.gate.check(.silentGap)?.passed == true && alone.gate.passed && alone.glitches.passed,
+              "gap \(gap?.measured ?? -1) s -> \(alone.gate.check(.silentGap)?.measured ?? -1) s; turns \(a0.plan.turns.count) -> \(alone.plan.turns.count)\n\(alone.gate.text)")
+        try? FileManager.default.removeItem(at: root.appendingPathComponent("ladder-work-\(rl.analysis.id)-\(rg.analysis.id)"))
+        try? FileManager.default.removeItem(at: root.appendingPathComponent("ladder-real-out"))
+    }
+    // Step 1 on a real failure: the layered pair whose guest record is mastered far under the lead's (a fixture, level 0.12 = -18 dB).
+    // The planner raises a guest turn by at most 8 dB, so where the lead steps back to the background level at a chorus-over-chorus
+    // edge the two voices sit within 4 dB of each other for most of the edge: the default render fails competingVoices and
+    // handoffOverlap by itself (measured on this fixture: competing 6.25 s vs 6.0, worst handoff 2.15 s vs 1.5). Step 1 removes the
+    // background voice and makes the edges clean changes of hands, and the whole gate passes. No PCM is edited and no check is injected.
+    do {
+        let rg = MashupRenderFixtures.make(SynthSongSpec(id: "pg1q", bpm: 112, pattern: "ivvccccvvccccvvcc", root: 146.83, pitchClass: 2, timbre: 5, seed: 23,
+                                                        harmonics: [1, 0.2, 0.4, 0.1], level: 0.12))
+        let c = Counter()
+        let result = try MashupEngineRunner.runBlocking(try ladderRequest("ladder-real-s1", lead: ladderLead, guest: rg), stages: ladderStages(c, lead: ladderLead, guest: rg))
+        let a0 = result.attempts[0]
+        let comp = a0.gate.check(.competingVoices), over = a0.gate.check(.handoffOverlap)
+        info("step 1 fixture, default render: competing \(comp?.measured ?? -1) s (limit \(comp?.limit ?? -1)), worst handoff \(over?.measured ?? -1) s (limit \(over?.limit ?? -1))")
+        check("real failure (step 1): the default render fails the real gate on competingVoices (measured over the limit)", comp?.passed == false && (comp?.measured ?? 0) > (comp?.limit ?? 1), comp?.detail ?? "no check")
+        check("real failure (step 1): and on handoffOverlap (a handoff over the limit)", over?.passed == false && (over?.measured ?? 0) > (over?.limit ?? 1), over?.detail ?? "no check")
+        check("real failure (step 1): the default plan is the layered one with a background voice and chorus-over-chorus edges", a0.plan.settings.style == .layer && a0.plan.backgroundLayers.count == 1 && a0.plan.turns.contains { $0.overlapIn || $0.overlapOut })
+        let steps = result.attempts.map { $0.step?.rawValue ?? "-" }
+        check("real failure (step 1): the ladder stops at step 1, one render per attempt", result.outcome == .passed && steps == ["-", "oneVoice"] && c["render"] == 2, "\(steps), renders \(c["render"])")
+        check("real failure (step 1): the plan records step 1 and that it removed the background voice", result.plan.safer?.step == "oneVoice" && result.plan.safer?.removedLayer == true && result.plan.backgroundLayers.isEmpty && Set(result.plan.safer?.cleanedTurns ?? []).isSubset(of: Set(a0.plan.turns.indices)) && result.plan.turns.indices.allSatisfy { i in !(result.plan.safer?.cleanedTurns.contains(i) ?? false) || (!result.plan.turns[i].overlapIn && !result.plan.turns[i].overlapOut) })
+        check("real failure (step 1): the whole real gate passes on the step-1 render (no clipping, silence, clicks, loudness jump, competing voices or overlap)", result.finalGate.passed && result.attempts[1].glitches.passed, result.finalGate.text)
+        print(a0.gate.text)
+        print(result.finalGate.text)
+        // Step 3 by itself on the same failure: whole records trade places, so no two voices are ever layered.
+        let alone = try optionAlone(result, lead: ladderLead, guest: rg) { $0.forceSwitch = true }
+        check("real failure (step 3): the default render fails the real gate on competingVoices and handoffOverlap; switchWholePair alone passes the whole gate",
+              comp?.passed == false && over?.passed == false && alone.plan.settings.style == .switchRecords && alone.plan.settings.lead == a0.plan.settings.lead && alone.gate.passed && alone.glitches.passed,
+              "competing \(comp?.measured ?? -1) s -> \(alone.gate.check(.competingVoices)?.measured ?? -1) s, worst handoff \(over?.measured ?? -1) s -> \(alone.gate.check(.handoffOverlap)?.measured ?? -1) s\n\(alone.gate.text)")
+        try? FileManager.default.removeItem(at: root.appendingPathComponent("ladder-work-\(ladderLead.analysis.id)-\(rg.analysis.id)"))
+        try? FileManager.default.removeItem(at: root.appendingPathComponent("ladder-real-s1-out"))
+    }
+    do {
+        let c = Counter()
+        let result = try MashupEngineRunner.runBlocking(try ladderRequest("ladder-pass"), stages: ladderStages(c))
+        // The runner plans from the analysis as stored (JSON round trip), so compare with the default plan of that same analysis, exactly.
+        func stored(_ a: MashupSongAnalysis) throws -> MashupSongAnalysis { try JSONDecoder().decode(MashupSongAnalysis.self, from: try JSONEncoder().encode(a)) }
+        var so = MashupPlanner.Options()
+        so.firstPickedLeads = true
+        let storedBase = try MashupPlanner.plan(try stored(ladderLead.analysis), try stored(ladderGuest.analysis), options: so)
+        check("ladder: a pair that passes is rendered once with the default plan, untouched", result.outcome == .passed && result.attempts.count == 1 && c["render"] == 1 && result.plan.safer == nil && result.attempts[0].step == nil && planDistance(result.plan, storedBase) == 0,
+              "plan distance to the stored-analysis default plan \(planDistance(result.plan, storedBase)); to the in-memory one \(planDistance(result.plan, base))")
+    }
+    // Nothing of the ladder's full-length files is needed past here.
+    for name in (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [] where name.hasPrefix("ladder-") {
+        try? FileManager.default.removeItem(at: root.appendingPathComponent(name))
+    }
 }
 
 // MARK: - 4. Typed errors
