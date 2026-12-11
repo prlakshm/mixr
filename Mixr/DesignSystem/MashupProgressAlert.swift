@@ -11,6 +11,8 @@ struct MashupProgressAlert: View {
     let line: String
     /// 0...1 over the whole run.
     let fraction: Double
+    /// Cancel was tapped and the engine is stopping at its next safe point: the line says so and Cancel is spent.
+    var isCancelling = false
     var onCancel: () -> Void = {}
 
     static let title = "Making Your Mashup"
@@ -27,7 +29,7 @@ struct MashupProgressAlert: View {
                         .foregroundStyle(MixrColors.textPrimary)
                         .accessibilityAddTraits(.isHeader)
                     // Always one line, so the card keeps its height as the steps change.
-                    Text(line)
+                    Text(isCancelling ? "Cancelling…" : line)
                         .font(.system(size: MixrAlertChrome.messageFontSize * scale, weight: .regular))
                         .foregroundStyle(Color.white.opacity(0.74))
                         .lineLimit(1)
@@ -48,6 +50,8 @@ struct MashupProgressAlert: View {
                 Button("Cancel", action: onCancel)
                     .buttonStyle(MixrAlertActionPressStyle(kind: .cancel, scale: scale))
                     .frame(height: MixrAlertChrome.actionHeight * scale)
+                    .disabled(isCancelling)
+                    .opacity(isCancelling ? 0.4 : 1)
             }
             .frame(width: MixrAlertChrome.alertWidth * scale)
             .fixedSize(horizontal: true, vertical: true)

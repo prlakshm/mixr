@@ -1266,5 +1266,49 @@ do {
     check("intro loop", false, "\(error)")
 }
 
+// MARK: - 18. The render says which part it is on, and a cancelled render stops at the next part
+
+do {
+    final class Seen: @unchecked Sendable {
+        private let lock = NSLock()
+        private var list: [MashupRenderer.Phase] = []
+        func add(_ p: MashupRenderer.Phase) { lock.lock(); list.append(p); lock.unlock() }
+        var phases: [MashupRenderer.Phase] { lock.lock(); defer { lock.unlock() }; return list }
+    }
+    let leadSong = MashupRenderFixtures.lead("synth-lead-ring", tail: "o")
+    let plain = try renderPair(leadSong, guestSong)
+
+    let seen = Seen()
+    var telling = MashupRenderer.Options()
+    telling.onPhase = { seen.add($0) }
+    let told = try renderPair(leadSong, guestSong, options: telling)
+    check("render parts: tempo and key, weaving, intro and ending, loudness are reported once each, in that order",
+          seen.phases == [.tempoAndKey, .weaving, .introAndEnding, .loudness], "\(seen.phases)")
+    check("render parts: reporting them does not change the mix (bit-identical)", bitIdentical(plain.render.channels, told.render.channels))
+
+    // Cancelled as the first part begins: the render must stop when the second part would begin, not run to its end.
+    let after = Seen()
+    var stopping = MashupRenderer.Options()
+    stopping.onPhase = { phase in
+        after.add(phase)
+        if phase == .tempoAndKey { withUnsafeCurrentTask { $0?.cancel() } }
+    }
+    final class Outcome: @unchecked Sendable { var cancelled = false; var other = "" }
+    let outcome = Outcome()
+    let done = DispatchSemaphore(value: 0)
+    let options = stopping
+    Task.detached {
+        do { _ = try renderPair(leadSong, guestSong, options: options); outcome.other = "the render finished" }
+        catch is CancellationError { outcome.cancelled = true }
+        catch { outcome.other = "\(error)" }
+        done.signal()
+    }
+    done.wait()
+    check("render parts: a render cancelled during its first part throws CancellationError", outcome.cancelled, outcome.other)
+    check("render parts: it stopped before the second part began", after.phases == [.tempoAndKey], "\(after.phases)")
+} catch {
+    check("render parts", false, "\(error)")
+}
+
 print("\n\(passes) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

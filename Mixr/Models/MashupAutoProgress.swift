@@ -9,17 +9,24 @@ import Combine
 
 nonisolated enum MashupAutoProgressText {
     static func line(_ p: MashupRunnerProgress) -> String {
-        // Every line fits on one line of the card (the owner's rule, 2026-12-11): keep each under about 30 characters.
-        let song = p.song.map { " song \($0 + 1) of 2" } ?? ""
+        // Every line fits on one line of the card and says what is being done right now (the owner's rules,
+        // 2026-12-11): keep each under about 32 characters.
+        let song = p.song.map { ", song \($0 + 1) of 2" } ?? ""
         switch p.stage {
         case .input: return "Reading your songs…"
-        case .separate: return "Separating\(song)…"
-        case .beatGrid: return "Finding the beat,\(song)…"
-        case .analyze: return "Listening to\(song)…"
-        case .plan: return "Planning the mashup…"
-        case .render: return "Mixing…"
-        case .gate: return "Checking the mix…"
-        case .write: return "Saving…"
+        case .separate: return "Separating vocals\(song)…"
+        case .beatGrid: return "Finding the beat\(song)…"
+        case .analyze: return "Finding the chorus\(song)…"
+        case .plan: return "Planning who sings when…"
+        case .render:
+            switch p.renderPhase {
+            case .weaving: return "Weaving the two songs together…"
+            case .introAndEnding: return "Shaping the intro and ending…"
+            case .loudness: return "Balancing the loudness…"
+            case .tempoAndKey, nil: return "Matching tempo and key…"
+            }
+        case .gate: return "Checking for clicks and gaps…"
+        case .write: return "Saving your mashup…"
         }
     }
 

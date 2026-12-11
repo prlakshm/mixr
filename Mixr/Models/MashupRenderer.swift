@@ -367,7 +367,20 @@ nonisolated enum MashupRenderError: Error, Equatable {
 nonisolated enum MashupRenderer {
     static let sampleRate = MashupDSP.sampleRate
 
+    /// The parts of one render, in order, for whoever shows the wait. Reporting them changes nothing in the mix.
+    enum Phase: Sendable, Equatable {
+        /// The lead's record brought to the mashup's tempo and key (every stem stretched).
+        case tempoAndKey
+        /// The other song's turns, the voice under the last chorus and the peak moment laid in.
+        case weaving
+        case introAndEnding
+        /// The loudness of the voices measured, then the master.
+        case loudness
+    }
+
     struct Options: Sendable {
+        /// Called on the rendering thread as each part of the render begins.
+        var onPhase: (@Sendable (Phase) -> Void)? = nil
         /// The stretcher's windows and formant correction (the owner is still deciding them by ear).
         var stretch = MashupStretcher.Settings()
         /// Stretch several stems at once. The samples do not depend on it.
@@ -1060,6 +1073,12 @@ nonisolated enum MashupRenderer {
         case .ring, .stop:
             break
         }
+        // Each part of the render starts here: a cancelled task stops (a render runs for many seconds, and the
+        // caller's Cancel should not wait for all of it), then whoever shows the wait is told.
+        func begin(_ phase: Phase) throws {
+            try Task.checkCancellation()
+            options.onPhase?(phase)
+        }
         // MIXR_MASHUP_PROFILE=1 prints where the time goes (a developer aid; it changes nothing in the render).
         let profiling = ProcessInfo.processInfo.environment["MIXR_MASHUP_PROFILE"] != nil
         var mark = Date()
@@ -1175,6 +1194,7 @@ nonisolated enum MashupRenderer {
         let guestChorusLevel = chorusLevel(guest)
         let bandGain = guestChorusLevel > 0 ? chorusLevel(lead) / guestChorusLevel : 1
 
+        try begin(.tempoAndKey)
         // ── The lead body: the record itself, in order, one continuous stretch per stem (mashup.render). ──
         // The lead's voice steps back for each turn: under the guest where chorus meets chorus (rule 18), out
         // cleanly at the line end everywhere else.
@@ -1255,6 +1275,7 @@ nonisolated enum MashupRenderer {
             }
         }
 
+        try begin(.weaving)
         // ── The second song's turns: its voice over the lead's band (layer), or its whole record (switch). ──
         var lags: [(used: Int, measured: Int?)] = []
         for (index, tr) in turns.enumerated() {
@@ -1377,6 +1398,7 @@ nonisolated enum MashupRenderer {
         }
 
         lap("peak moment mixed")
+        try begin(.introAndEnding)
         // ── Intro: an 8-bar instrumental window of the lead, played twice; its last ten bars are heard. Drums
         //    first, then bass, then the music opening up under a low-pass sweep. ──
         var seamOutput = 0
@@ -1460,6 +1482,7 @@ nonisolated enum MashupRenderer {
             break
         }
         lap("ending clips mixed")
+        try begin(.loudness)
         // Where the last sung frame is, on the voices as mixed.
         let act = voiceActivity(mix.voiceA, mix.hasGuestVoice ? mix.voiceB : nil, frames: mix.frames)
         lap("voice activity")

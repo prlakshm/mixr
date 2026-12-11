@@ -379,6 +379,8 @@ struct TimelineScreen: View {
     @State private var autoTask: Task<Void, Never>?
     /// An automatic mashup is being made (minutes): its own card with progress and Cancel replaces the spinner.
     @State private var isMashupRunning = false
+    /// Cancel was tapped; the engine stops at its next safe point.
+    @State private var isMashupCancelling = false
     @StateObject private var mashupProgress = MashupAutoProgress()
     /// One line shown after Auto fell back from the mashup engine to the standard arrangement.
     @State private var autoNoticeMessage: String?
@@ -920,7 +922,9 @@ struct TimelineScreen: View {
 
         // Auto / Export loading — same full-screen spinner.
         if isMashupRunning {
-            MashupProgressAlert(scale: alertScale, line: mashupProgress.line, fraction: mashupProgress.fraction) {
+            MashupProgressAlert(scale: alertScale, line: mashupProgress.line, fraction: mashupProgress.fraction,
+                                isCancelling: isMashupCancelling) {
+                isMashupCancelling = true
                 autoTask?.cancel()
             }
             .zIndex(80)
@@ -1367,6 +1371,7 @@ struct TimelineScreen: View {
         }
 
         mashupProgress.reset()
+        isMashupCancelling = false
         withAnimation(MixrMotion.overlay) { isMashupRunning = true }
         // The run takes minutes and stops if the screen locks.
         UIApplication.shared.isIdleTimerDisabled = true

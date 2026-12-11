@@ -46,6 +46,21 @@ nonisolated struct MashupRunnerProgress: Sendable {
     var song: Int?
     /// 0...1 within the stage (stages without a measure report 0 at the start and 1 at the end).
     var fraction: Double
+    /// While rendering: the part of the render that has just begun.
+    var renderPhase: MashupRenderer.Phase? = nil
+}
+
+nonisolated extension MashupRunnerProgress {
+    /// Where each part of a render begins, as a share of the render's time: measured once on a real pair (lead body
+    /// 36 %, turns 8 %, intro and ending 7 %, master 49 %). It only shapes a progress bar; nothing is decided from it.
+    static func renderStart(_ phase: MashupRenderer.Phase) -> Double {
+        switch phase {
+        case .tempoAndKey: 0
+        case .weaving: 0.36
+        case .introAndEnding: 0.44
+        case .loudness: 0.51
+        }
+    }
 }
 
 nonisolated struct MashupRunnerTiming: Sendable {
@@ -242,6 +257,9 @@ nonisolated enum MashupEngineRunner {
             }
             var renderOptions = options.renderer
             renderOptions.keepTaps = true  // the gate reads the voice taps
+            if let progress = session.progress, renderOptions.onPhase == nil {
+                renderOptions.onPhase = { phase in progress(MashupRunnerProgress(stage: .render, song: nil, fraction: MashupRunnerProgress.renderStart(phase), renderPhase: phase)) }
+            }
             let input = MashupRenderInput(plan: plan, lead: lead.analysis, guest: guest.analysis, leadSource: lead.source, guestSource: guest.source, riser: options.riser)
             let renderStart = Date()
             let render = try session.timed(.render, nil) { try stages.render(input, renderOptions) }
