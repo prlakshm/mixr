@@ -149,7 +149,8 @@ fi
 
 if [[ "$WHICH" == "landing" || "$WHICH" == "all" ]]; then
   run_harness "$ROOT/DevTests/MashupAutoLandingTests.swift" "$BIN_DIR"/mixr_mashup_landing_tests \
-    "$ROOT/Mixr/Models/MashupAutoLanding.swift"
+    "$ROOT/Mixr/Models/MashupAutoLanding.swift" \
+    "$ROOT/Mixr/Models/MashupMixCleanup.swift"
 fi
 
 if [[ "$WHICH" == "render" || "$WHICH" == "all" ]]; then

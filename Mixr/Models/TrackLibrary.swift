@@ -561,6 +561,19 @@ final class TrackLibrary: ObservableObject {
             currentProjectID = record.id
         }
         refreshProjectSummaries()
+        removeUnusedMashupMixes(records)
+    }
+
+    /// Launch only (see `MashupMixCleanup`): deletes mashup mixes no saved project uses. If any saved project
+    /// cannot be read, nothing is deleted, because what it uses is unknown.
+    private func removeUnusedMashupMixes(_ records: [MixrProjectRecord]) {
+        guard let store = ImportedAudioStore.directory, !MashupMixCleanup.mixes(in: store).isEmpty else { return }
+        var used = tracks.compactMap { $0.url?.path }
+        for record in records where !record.snapshotData.isEmpty {
+            guard let snapshot = ProjectSnapshotCoder.decode(record.snapshotData) else { return }
+            used += snapshot.tracks.compactMap { $0.url?.path }
+        }
+        MashupMixCleanup.removeUnused(in: store, usedPaths: used)
     }
 
     private func refreshProjectSummaries() {

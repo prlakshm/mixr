@@ -113,5 +113,53 @@ do {
     check("everything muted: the whole timeline's length, as before", MixrTimeline.audibleDurationSeconds(tracks: allMuted) == MixrTimeline.remixDurationSeconds(tracks: allMuted))
 }
 
+// MARK: - 4. Mixes no saved project uses are deleted at launch, and nothing else is
+
+do {
+    let fm = FileManager.default
+    let store = fm.temporaryDirectory.appendingPathComponent("mixr-cleanup-\(UUID().uuidString)/ImportedAudio", isDirectory: true)
+    defer { try? fm.removeItem(at: store.deletingLastPathComponent()) }
+    func put(_ folder: String, _ name: String, bytes: Int = 1000) -> URL {
+        let dir = store.appendingPathComponent(folder, isDirectory: true)
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent(name)
+        fm.createFile(atPath: url.path, contents: Data(count: bytes))
+        return url
+    }
+    func there(_ url: URL) -> Bool { fm.fileExists(atPath: url.path) }
+    func mixName() -> String { "mashup-\(UUID().uuidString).wav" }
+
+    let songA = put("A", "Arlo Vance - Night Signals.m4a")
+    let unusedSong = put("B", "Nobody - Left Behind.mp3")
+    let lookalike = put("C", "mashup-live at the lake.wav")                    // a song the user imported
+    let usedMix = put("D", mixName())
+    let movedMix = put("E", mixName())                                         // saved under an older container path
+    let undone = put("F", mixName(), bytes: 4000)
+    let replaced = put("G", mixName(), bytes: 6000)
+    let sharedFolderMix = put("H", mixName(), bytes: 500)
+    let sharedFolderOther = put("H", "notes.txt")
+    let rootFile = store.appendingPathComponent(mixName())                     // not in a folder: not the engine's layout
+    fm.createFile(atPath: rootFile.path, contents: Data(count: 10))
+
+    let used = [songA.path, usedMix.path, "/var/mobile/Containers/Data/Application/OLD-CONTAINER/Library/Application Support/ImportedAudio/E/" + movedMix.lastPathComponent]
+
+    check("mix names: only mashup-<UUID>.wav is the engine's", MashupMixCleanup.isMixName(usedMix.lastPathComponent)
+          && !MashupMixCleanup.isMixName("mashup-live at the lake.wav") && !MashupMixCleanup.isMixName("mashup-.wav") && !MashupMixCleanup.isMixName("song.wav"))
+    check("before: the store holds five mixes, three of them unused (nothing ever deleted them)",
+          MashupMixCleanup.mixes(in: store).count == 5 && MashupMixCleanup.unused(in: store, usedPaths: used).count == 3,
+          "\(MashupMixCleanup.mixes(in: store).count) mixes, \(MashupMixCleanup.unused(in: store, usedPaths: used).count) unused")
+    let freed = MashupMixCleanup.removeUnused(in: store, usedPaths: used)
+    check("the three unused mixes are deleted and their sizes counted", freed.files == 3 && freed.bytes == 10500 && !there(undone) && !there(replaced) && !there(sharedFolderMix), "\(freed)")
+    check("a mix a saved project uses stays", there(usedMix))
+    check("a mix saved under an older container path still counts as used", there(movedMix))
+    check("imported songs are never touched, used or not, even one named mashup-…", there(songA) && there(unusedSong) && there(lookalike))
+    check("a folder that held only the mix goes with it; a folder with anything else stays", !there(undone.deletingLastPathComponent()) && there(sharedFolderOther))
+    check("a file outside the engine's layout is left alone", there(rootFile))
+    let again = MashupMixCleanup.removeUnused(in: store, usedPaths: used)
+    check("a second pass deletes nothing", again.files == 0 && again.bytes == 0)
+    let none = MashupMixCleanup.removeUnused(in: store.appendingPathComponent("missing"), usedPaths: [])
+    check("no store folder: nothing happens", none.files == 0)
+}
+
 print("\n\(passes) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)
