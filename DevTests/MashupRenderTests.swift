@@ -1224,7 +1224,9 @@ do {
     // that rest is dead air there. The bass and the pad play through it: the record itself never goes silent.
     var song = MashupRenderFixtures.lead("synth-lead-rest", tail: "o")
     let whole = MashupStemSource(song.stems)
-    guard let first = MashupRenderer.introWindow(song.analysis, whole, per: 1) else { throw Missing("no steady window") }
+    let untouched = song.analysis
+    guard let first = MashupRenderer.introWindow(untouched, whole, per: 1) else { throw Missing("no steady window") }
+    let restBar = first + 1
     let bar = song.analysis.barSeconds
     let from = Int((song.analysis.bars[first + 1].t + 0.4) * fs), to = from + Int(1.1 * fs), ramp = Int(0.005 * fs)
     for c in 0..<2 {
@@ -1241,12 +1243,14 @@ do {
     let rested = MashupStemSource(song.stems)
     let oldPick = MashupRenderer.introWindow(song.analysis, rested, per: 1, withoutGaps: false)
     let newPick = MashupRenderer.introWindow(song.analysis, rested, per: 1)
-    check("intro loop: the prototype's pick keeps the window with the rest in it; the stricter pick starts after it, still on a bar of the steady windows",
-          oldPick == first && (newPick ?? -1) > first + 1
+    // The rested bar is quieter, so the steady windows themselves move: the prototype's pick need not be `first` any
+    // more, but its eight bars still hold the rest.
+    check("intro loop: the prototype's pick keeps a window with the rest in it; the stricter pick starts after it, still on a bar of the steady windows",
+          (oldPick.map { ($0..<($0 + 8)).contains(restBar) } ?? false) && (newPick ?? -1) > restBar
             && MashupRenderer.instrumentalWindows(song.analysis, per: 1, bars: 8).contains(newPick ?? -1),
-          "bars \(oldPick ?? -1) and \(newPick ?? -1)")
+          "rest in bar \(restBar); picks: bars \(oldPick ?? -1) and \(newPick ?? -1)")
     check("intro loop: a song with no rest keeps the prototype's pick",
-          MashupRenderer.introWindow(song.analysis, whole, per: 1) == first && MashupRenderer.introWindow(song.analysis, whole, per: 1, withoutGaps: false) == first)
+          MashupRenderer.introWindow(untouched, whole, per: 1, withoutGaps: false) == first, "bar \(first)")
 
     var old = MashupRenderer.Options()
     old.introLoopWithoutGaps = false
